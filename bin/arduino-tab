@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Opens the arduino tab (Option+a), or goes to it if it's already open:
+#
+#   arduino
+#   ┌─────────────────────┬──────────────────┐
+#   │ projects / notes    │ resources        │
+#   │ (arduino projects,  │ (arduino         │
+#   │  Tab switches)      │  resources)      │
+#   ├─────────────────────┴──────────────────┤
+#   │ terminal (in the vault's Arduino/)     │
+#   └────────────────────────────────────────┘
+#
+# Both panes read the Arduino folder of the Obsidian vault (see bin/arduino).
+# Unlike home and calendar it's a normal tab: Option+x closes it.
+
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
+
+existing=$(tmux list-windows -F '#{window_id} #{window_name}' | awk '$2 == "arduino" { print $1; exit }')
+if [ -n "$existing" ]; then
+	tmux select-window -t "$existing"
+	exit
+fi
+
+if ! dir=$(arduino dir 2>&1); then
+	tmux display-message "arduino: $dir"
+	exit 1
+fi
+
+projects=$(tmux new-window -n arduino -c "$dir" -P -F '#{pane_id}')
+tmux split-window -v -l 30% -t "$projects" -c "$dir"
+resources=$(tmux split-window -h -l 45% -t "$projects" -c "$dir" -P -F '#{pane_id}')
+# send-keys (instead of running them as the pane command) means quitting one
+# with q drops back to a shell; type arduino projects/resources to restart.
+tmux send-keys -t "$projects" 'arduino projects' Enter
+tmux send-keys -t "$resources" 'arduino resources' Enter
+tmux select-pane -t "$projects"

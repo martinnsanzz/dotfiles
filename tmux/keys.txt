@@ -4,6 +4,7 @@
    Option+1..9        go to tab 1..9
    Option+c           new claude tab (pick a project)
    Option+d           open a project in VS Code (pick one)
+   Option+a           arduino tab (projects, resources)
    Option+e           file tree popup (yazi), current folder
                       enter open, → into folder, ← back
    Option+t           new shell tab
@@ -43,6 +44,16 @@
    space   f          done / not done, flag
    x / Delete         delete (asks y/n)
    form: due = tom, fri, 14, 25/11 or 2027-03-14
+
+ ARDUINO (Option+a)
+   projects: enter    open the sketch in the Arduino IDE
+   n  f  a            note in Obsidian, Finder, new project
+   x                  project folder to the Trash (asks y/n)
+   tab                projects ⇄ notes (enter opens, a new note,
+                      x moves it to the Trash)
+   resources: enter   open the video / link
+   space  a  x        watched, add, delete
+   w  n               hide watched, Resources.md in Obsidian
 
  HOME TAB APPS / SERVICES (procs pane focused)
    j/k  tab           move, switch apps ⇄ services

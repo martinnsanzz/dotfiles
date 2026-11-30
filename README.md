@@ -56,6 +56,24 @@ Two shortcuts open a project picker (`~` and the folders in `~/Projects`). `Opti
 - `Option+c` opens a **claude** tab (above) for any folder in `~/Projects`. Claude gets most of the width; lazygit shows every change it makes as it happens (diffs, staging, commits) and the terminal is for running things. Both start in the project. Outside a git repo the lazygit pane is a plain shell. Picking `~` gives a tab with just Claude, full width, for chatting and personal skills; `Option+e` still opens the file tree there.
 - `Option+d` is **developer** mode, for working on Codam projects: pick a project and it opens in VS Code, in its own window. No tmux tab is made.
 
+`Option+a` opens the **arduino** tab, for learning electronics with the Arduino starter kit. It reads the `Arduino` folder of the Obsidian vault, so the projects and videos are the same notes Obsidian shows:
+
+```
+ 3 arduino
+┌─────────────────────┬──────────────────┐
+│ Projects  Notes     │ Resources        │
+│ ● Traffic-light     │ Videos           │
+│ ● blink             │ [ ] Ohm's law    │
+│ ─ Traffic-light.md ─│  ✓  Breadboards  │
+│ Goal  …             │                  │
+├─────────────────────┴──────────────────┤
+│ terminal (in the vault's Arduino/)     │
+└────────────────────────────────────────┘
+```
+
+- **projects** (`bin/arduino projects`): every project folder, the most recently touched first, with a preview of the selected one's note. `Enter` opens its sketch in the Arduino IDE, `n` its note in Obsidian, and `a` makes a new project (folder, note and sketch). `Tab` switches the pane to **notes**: your general notes next to `Resources.md`, like `Electronics.md`. See [Arduino tab](#arduino-tab).
+- **resources** (`bin/arduino resources`): the videos and links in `Resources.md`. `Enter` opens one in the browser, `Space` ticks it as watched, `a` adds one (leave the title empty and it's taken from YouTube).
+
 `Option+e` opens a **file tree** (yazi) in a popup over any tab, in the folder of the pane you're in. Hovering a file previews it; Enter opens it in vim in the popup, and quitting vim (or `q` in the tree) closes the popup. To point Claude at a file, type `@` and its name in the claude pane.
 
 ## Install
@@ -80,6 +98,8 @@ Then open Ghostty (`open -a Ghostty`). `./install.sh links` only re-creates the 
 | [Claude Code](https://claude.com/claude-code) | AI coding assistant. | The left pane of each claude tab. |
 | [btop](https://github.com/aristocratos/btop) | A live system monitor. | Not on the home tab any more; run `btop` for the full view (plain gray/blue theme). |
 | [fzf](https://github.com/junegunn/fzf) | A fuzzy finder. | The project picker behind `Option+c` and `Option+d`. |
+| [Obsidian](https://obsidian.md) | A notes app for folders of Markdown files (a "vault"). | Where the Arduino notes are written; the arduino tab reads and writes the same files. |
+| [Arduino IDE](https://www.arduino.cc/en/software) | The official app for writing and uploading Arduino code. | `Enter` in the arduino tab opens a project's sketch in it. It also compiles, uploads and shows the serial monitor. |
 | `raise-windows` | A small Swift program running in the background. | Brings windows opened from a terminal (pygame, tkinter, `make run`, F5 in VS Code) in front of Ghostty. See [Windows from the terminal](#windows-from-the-terminal). |
 | EventKit (`calhelper`) | Apple's calendar framework. | `calendar/calhelper.swift`, compiled by `install.sh`, is the calendar tab's link to the Mac's Calendar and through it iCloud and the iPhone. |
 | fish | The shell. | Every terminal pane. |
@@ -95,9 +115,10 @@ Then open Ghostty (`open -a Ghostty`). `./install.sh links` only re-creates the 
 6. yazi's `open-vim` plugin (`yazi/plugins/`, bound in `yazi/keymap.toml` and `yazi/init.lua`) opens files with `bin/yazi-vim`, which swaps vim into the tree's pane right away; quitting vim brings the tree back. (yazi's built-in way of running an editor in its pane takes about 5 seconds to start.) The `Option+e` popup runs yazi through `bin/tree-popup`, which sets `YAZI_POPUP`: there Enter makes yazi hand back the chosen path and the popup opens it in vim, and `q` (the `quit-popup` plugin) closes the popup through tmux. Both skip the same ~5 second wait yazi takes to give the terminal back.
 7. `bin/calendar` and `bin/calendar-today` (Python curses) get events from `calhelper`, a small Swift program using EventKit that prints JSON (`calhelper list 2026-11-01 2026-11-30`, `add`, `update`, `delete`). They re-read every 30 seconds, and the today pane also reloads the moment the calendar changes something (it watches `~/.cache/dotfiles-calendar.stamp`).
 8. `bin/todo` (Python curses) keeps the to-do list in `~/.local/share/todo.txt`. It checks the file every second, so edits made by hand show up right away, and on the first check after midnight it deletes the to-dos done before today.
-9. `bin/flash` shows a short message in a centered tmux popup. `Ctrl+b r` uses it to confirm the tmux config reloaded. Ghostty's `Cmd+Shift+R` reloads Ghostty and then types a private key code that tmux binds (`User0`) to the same popup.
-10. `raise-windows/raise-windows.swift` is compiled by `install.sh` to `~/.local/bin/raise-windows`, and a LaunchAgent (`~/Library/LaunchAgents/com.dotfiles.raise-windows.plist`, written by `install.sh`) starts it at login and restarts it if it stops.
-11. `install.sh` symlinks each file in this repo to the place the app reads it from. Editing a file here changes the live config.
+9. `bin/arduino-tab` builds the arduino tab (or goes to it if it's open) and starts `bin/arduino projects` and `bin/arduino resources` in it (Python curses, like `todo`). They read `~/Documents/Martin Vault/Arduino` (the `VAULT` line in `bin/arduino`) and open things with macOS's `open`: `open -a "Arduino IDE"` for sketches, `obsidian://open?path=…` links for notes, the browser for videos.
+10. `bin/flash` shows a short message in a centered tmux popup. `Ctrl+b r` uses it to confirm the tmux config reloaded. Ghostty's `Cmd+Shift+R` reloads Ghostty and then types a private key code that tmux binds (`User0`) to the same popup.
+11. `raise-windows/raise-windows.swift` is compiled by `install.sh` to `~/.local/bin/raise-windows`, and a LaunchAgent (`~/Library/LaunchAgents/com.dotfiles.raise-windows.plist`, written by `install.sh`) starts it at login and restarts it if it stops.
+12. `install.sh` symlinks each file in this repo to the place the app reads it from. Editing a file here changes the live config.
 
 | Repo file | Linked to |
 |---|---|
@@ -197,6 +218,76 @@ The list is the plain text file `~/.local/share/todo.txt`, one to-do per line, s
 
 It stays on this Mac: unlike calendar events, to-dos don't sync to the iPhone.
 
+## Arduino tab
+
+`Option+a` opens it (or goes to it). It's a normal tab: `Option+x` closes it, and its panes quit with `q` (type `arduino projects` or `arduino resources` to start one again). Writing and uploading code happens in the Arduino IDE, which also has the serial monitor; the tab never touches the board, so the two can't fight over the USB port.
+
+Everything lives in the vault's `Arduino` folder. The tab creates `Arduino/`, `Projects/` and `Resources.md` the first time; any other notes are yours to add:
+
+```
+Martin Vault/
+└── Arduino/
+    ├── Resources.md              videos and links (the resources pane)
+    ├── Electronics.md            general notes (the Notes view): anything
+    ├── Ohm's law.md              that isn't one project
+    └── Projects/
+        └── Traffic-light/        one folder per project
+            ├── Traffic-light.md  its note (more .md files are fine)
+            └── Traffic-light.ino its sketch
+```
+
+A project's sketch must have the same name as its folder: the Arduino IDE only opens `Traffic-light/Traffic-light.ino`, and offers to move any other `.ino` into a new folder. `a` takes care of that, turning "Traffic light" into `Traffic-light` (sketch names allow only letters, numbers, `_`, `.` and `-`). Folders you make by hand work too; `●` means it has its sketch, `○` that it doesn't yet (`Enter` then creates an empty one).
+
+### Projects
+
+| Keys | Action |
+|---|---|
+| `j`/`k` or arrows | Move (the note of the selected one is previewed below the list) |
+| `Enter` / `o` | Open the sketch in the Arduino IDE |
+| `n` | Open the note in Obsidian (makes one from the template if there's none) |
+| `f` | Show the folder in Finder |
+| `a` | New project: folder, note (Goal, Parts, Wiring, Code, What I learned, Videos) and an empty sketch |
+| `x` / `Delete` | Move the whole project folder (notes and code) to the Trash (asks `y`/`n`); Finder's Put Back restores it |
+| `r` | Re-read (it also rescans by itself every 2 seconds) |
+| `Tab` (or `1`/`2`, or click the name at the top) | Switch between Projects and Notes |
+
+### Notes
+
+The same pane's second view (`Tab`), for notes that aren't about one project: what you learn about electronics in general, components, formulas. They're the `.md` files directly in `Arduino/`, next to `Resources.md` (which is left out, since the right pane shows it), most recently edited first, with the selected one previewed below.
+
+| Keys | Action |
+|---|---|
+| `j`/`k` or arrows | Move |
+| `Enter` / `o` | Open the note in Obsidian |
+| `f` | Show it in Finder |
+| `a` | New note: type a name and it makes `Arduino/<name>.md` and opens it in Obsidian to write |
+| `x` / `Delete` | Move the selected note to the Trash (asks `y`/`n`); Finder's Put Back restores it |
+| `Tab` | Back to Projects (each view remembers its selection) |
+
+Notes made in Obsidian show up here too, as long as they're directly in `Arduino/`. Names can have spaces; the characters Obsidian doesn't allow in a note's name (`* " \ / < > : | ? # ^ [ ]`) are dropped, so "Ohm's law: basics" becomes `Ohm's law basics.md`.
+
+### Resources
+
+| Keys | Action |
+|---|---|
+| `j`/`k` or arrows | Move |
+| `Enter` / `o` | Open the video or link in the browser |
+| `Space` (or click its `[ ]`) | Watched / not watched |
+| `a` | Add one: Link, Title, Topic. An empty title is fetched from YouTube |
+| `x` / `Delete` | Delete it (asks `y`/`n`) |
+| `w` | Hide / show the watched ones |
+| `n` | Open `Resources.md` in Obsidian |
+
+A resource is any checkbox line in `Resources.md`, so adding them in Obsidian works just as well. `## Headings` group them in the pane, new ones from `a` go at the end of the file, and lines that aren't checkboxes (your own notes) are left alone:
+
+```markdown
+## Videos
+- [ ] [Arduino Uno pinout](https://www.youtube.com/watch?v=...) #basics
+- [x] https://docs.arduino.cc/built-in-examples/ #reference
+```
+
+Every change re-reads the file first and touches only that one line, so it never overwrites what you just typed in Obsidian. If the line changed in the meantime, it says so and does nothing.
+
 ## Windows from the terminal
 
 On its own, macOS opens a window from a program you start in the terminal (a pygame game with `make run`, `python3 file.py`, F5 in VS Code) *behind* Ghostty. Only the app you're using is allowed to hand focus to another app, and Ghostty never does, so the new window's request to come forward is refused.
@@ -256,6 +347,7 @@ The same list opens with `Option+?` (in `tmux/keys.txt`). Option is the ⌥ key.
 | `Option+1..9` | Go to tab 1..9 |
 | `Option+c` | New claude tab (pick a project) |
 | `Option+d` | Open a project in VS Code (pick one) |
+| `Option+a` | Arduino tab (projects and resources) |
 | `Option+e` | File tree popup (yazi) in the current pane's folder |
 | `Option+t` | New shell tab |
 | `Option+r` | Rename tab |
@@ -316,5 +408,6 @@ tmux catches these Option shortcuts before the program in the pane sees them. Fo
 - **Start the layout fresh:** run `tmux kill-server`, then open a new Ghostty window.
 - **A window from the terminal still opens behind Ghostty:** check the background program runs with `launchctl print gui/$(id -u)/com.dotfiles.raise-windows | grep state` (it should say `running`); if not, run `./install.sh links`. Then run `raise-windows -v` as shown in [Windows from the terminal](#windows-from-the-terminal) to see whether it notices the app.
 - **Calendar says no access or shows no events:** see [iPhone sync](#iphone-sync). Run `calhelper calendars` in a Ghostty pane to list the calendars it can see.
-- **A pane's program exited:** the pane falls back to a shell. Type `claude`, `yazi`, `sysinfo`, `procs` or `home-art` to start it again.
+- **A pane's program exited:** the pane falls back to a shell. Type `claude`, `yazi`, `sysinfo`, `procs`, `home-art` or `arduino projects`/`arduino resources` to start it again.
+- **Arduino tab says there's no vault:** it looks in `~/Documents/Martin Vault`. If the vault moved or was renamed, change the `VAULT` line near the top of `bin/arduino`.
 - **Ghostty opens a plain shell:** tmux isn't installed or isn't on PATH. Run `./install.sh tools`.

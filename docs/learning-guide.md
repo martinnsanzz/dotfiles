@@ -1,0 +1,135 @@
+# Learning guide
+
+How this workspace works and why it was built this way. The README says *what* each thing does and which keys to press; this guide explains *how* and *why*. So far it covers the overall setup and the arduino tab in detail. Other parts get their own sections as they change.
+
+## 1. Big picture
+
+When you open Ghostty, it doesn't start a normal shell. It runs `bin/workspace`, which starts **tmux** with a fixed set of tabs. Each pane in those tabs runs either a shell or a small program from `bin/`. Most of those programs are Python scripts that draw in the terminal with **curses**.
+
+The arduino tab is one of those tabs. It shows your Arduino projects and learning videos. It doesn't keep its own database: it reads and writes the same Markdown files that Obsidian shows. The terminal tab and Obsidian are two windows onto one folder.
+
+## 2. Tech used
+
+| Tech | What it is | What it does here | Why this one | Alternatives, and why not |
+|---|---|---|---|---|
+| **tmux** | A program that splits one terminal window into tabs ("windows") and panes. | Builds the arduino tab's three panes (`bin/arduino-tab`). | Already the base of the whole workspace. | Ghostty's own splits can't be scripted the same way. |
+| **Python + curses** | Python's built-in library for drawing text interfaces in a terminal. | Draws the projects and resources lists, the forms and the key box (`bin/arduino`). | Comes with macOS (no installs), and `todo` and `calendar` already use it, so everything looks and behaves the same. | Textual or Rich (prettier, but need `pip install`); Go or Rust (faster, but a build step and a new language). |
+| **Obsidian** | A notes app that shows a folder of Markdown files (a "vault") with links, previews and plugins. | Where you write project notes and `Resources.md`. | Notes stay plain files you own; any program can read them. | Notion (online database, which a script can't simply read); plain files without Obsidian (no nice editor). |
+| **Markdown** | A plain-text format where `# ` makes a heading and `- [ ] ` a checkbox. | The format of every note and of the resources list. | Readable as text by the script, and pretty in Obsidian. | JSON or CSV (easy for programs but unpleasant to write notes in). |
+| **Arduino IDE** | The official app for writing code for Arduino boards, compiling it, uploading it and watching what the board prints. | Opened on a project's `.ino` file with `Enter`. | Every beginner tutorial uses it, and uploading is one button. | `arduino-cli` in the terminal (more setup, and it would fight the IDE over the USB port). |
+| **macOS `open`** | A command that opens a file, folder or link the way double-clicking would. | Opens sketches in the IDE (`open -a "Arduino IDE"`), notes in Obsidian, videos in the browser, folders in Finder. | One command for every kind of "open". | Calling each app's own command line (most don't have one). |
+| **`obsidian://` links** | Links that Obsidian registers with macOS, like `obsidian://open?path=/full/path/note.md`. | `n` opens a note in Obsidian. | The `path=` form finds the right vault by itself, so the vault's name never has to be in the code. | `vault=…&file=…` (needs the vault's name, which breaks if you rename it). |
+| **YouTube oEmbed** | A free public web address that returns a video's title as JSON when you give it the video's link. | Fills in the title when you add a video and leave Title empty. | No API key or account needed. | The YouTube Data API (needs a Google key); scraping the page (fragile). |
+| **curl** | macOS's built-in command for downloading from the web. | Fetches the oEmbed JSON. | It trusts the Mac's certificates. The Python from python.org often has none installed, so Python's own `urllib` failed with `CERTIFICATE_VERIFY_FAILED` on this Mac. | `urllib` (the failure above); the `requests` library (needs installing). |
+
+## 3. How the pieces connect
+
+```
+          Option+a
+             │
+             ▼
+     bin/arduino-tab ──── tmux: new tab, 3 panes
+             │
+   ┌─────────┴───────────┐
+   ▼                     ▼
+arduino projects    arduino resources          (bin/arduino)
+   │   ▲                 │   ▲
+   │   │ scan every 2s   │   │ re-read when the file changes
+   ▼   │                 ▼   │
+ Martin Vault/Arduino/Projects/   Martin Vault/Arduino/Resources.md
+            ▲                              ▲
+            └──────── Obsidian edits ──────┘
+   │                     │
+   │ open -a             │ open <url>
+   ▼                     ▼
+ Arduino IDE           browser (YouTube)
+   │
+   ▼ USB
+ Arduino board
+```
+
+The files in the vault are the only shared "database". Obsidian and the two panes all read and write them, and each pane notices changes by checking the files again and again (**polling**). The board is only ever touched by the Arduino IDE.
+
+## 4. Step by step
+
+### Opening the tab (`Option+a`)
+1. tmux sees `Option+a` and runs `bin/arduino-tab` (the `bind -n M-a` line in `tmux/tmux.conf`).
+2. The script asks tmux for a tab called `arduino`. If one exists, it switches to it and stops.
+3. Otherwise it runs `arduino dir`. That finds the vault, creates `Arduino/`, `Projects/` and `Resources.md` if they're missing (`setup()`), and prints the folder.
+4. It creates the tab and splits it into three panes, all starting in that folder.
+5. It types `arduino projects` and `arduino resources` into the top panes (`tmux send-keys`). Typing the commands, rather than making them the pane's program, means quitting with `q` leaves a shell instead of closing the pane.
+
+### Making a new project (`a` in projects)
+1. `Projects.action()` opens the form (`Pane.open_form`).
+2. As you type, `Projects.form_note()` shows the folder name the title becomes, using `sketch_name()`: spaces turn into `-` and characters the Arduino IDE rejects are dropped.
+3. `Enter` calls `Projects.save_form()`. It refuses an empty name or one that already exists, then creates the folder, the note (from `NOTE_START`) and the sketch (from `SKETCH_START`, the same template the IDE uses).
+4. It rescans and selects the new project, so the next `Enter` opens it.
+
+### Writing a general note (`Tab`, then `a`)
+1. `Tab` calls `Projects.switch()`, which remembers where you were in Projects (`self.places`), changes `self.view` to `"notes"` and swaps the key box (`VIEW_KEYS`).
+2. The list now comes from `scan_notes()`: the `.md` files directly in `Arduino/`, minus `Resources.md`, newest first. Each is a `Note`, which has the same `name`, `mtime` and `preview()` as a `Project`, so the drawing code doesn't need to know which one it's showing.
+3. `a` opens the form; `note_name()` drops the characters Obsidian refuses in a note's name.
+4. `Projects.save_note()` writes `# <name>` into the new file and opens it in Obsidian, because a new note is meant for writing right away.
+
+### Deleting a note or project (`x`)
+1. `x` sets `self.confirm` to the selected note or project; the status line asks "move … to the Trash? y/n" (`Projects.confirm_text()`, which says "notes and code" for a project so you know the whole folder goes).
+2. Any key ends the question (`Pane.key()`); only `y` calls `Projects.confirmed()`.
+3. `move_to_trash()` runs macOS's `/usr/bin/trash` (macOS 15+), which puts the file in the Trash the way Finder does, so Put Back works. On older macOS it moves the file into `~/.Trash` itself.
+4. A project is moved as its whole folder (`it.path`), since note and sketch belong together. Both lists are rescanned and the selection stays at the same position.
+
+### Opening a sketch (`Enter` in projects)
+1. `Projects.open_sketch()` checks for `<folder>/<folder>.ino`.
+2. If the only sketch has a different name, it explains why the IDE won't like it and stops, rather than letting the IDE move files around.
+3. If there's no sketch at all, it writes an empty one.
+4. It runs `open -a "Arduino IDE" <sketch>` and returns at once. The IDE is a separate app, so the pane stays usable.
+
+### Ticking a video as watched (`Space` in resources)
+1. `Resources.toggle()` works out the new line with `toggled()`, which swaps only the character inside `[ ]`.
+2. `edit_resource()` reads the file **again** and checks that the line is still exactly what the pane showed. If you edited it in Obsidian meanwhile, it does nothing and says "changed meanwhile".
+3. It replaces just that line and saves with `write_text()`: write to a temporary file, then rename it over the old one.
+4. The pane reloads and keeps the same video selected (`follow()`).
+
+### Adding a video (`a` in resources)
+1. The form asks for Link, Title and Topic.
+2. `Resources.save_form()` checks that the link starts with `http(s)://`.
+3. If Title is empty, it shows "getting the title…", then `youtube_title()` asks YouTube's oEmbed address through `curl` (4-second limit; an empty title on failure).
+4. It builds `- [ ] [Title](link) #topic` and adds it to the end of the file (`append_resource()`).
+
+## 5. Key decisions
+
+- **The vault is the database.** There's no hidden list of projects: a project *is* a folder, and a resource *is* a checkbox line. Alternative: a JSON file kept by the tab. That would mean two copies of the truth that can disagree, and you couldn't add things from Obsidian or your phone.
+- **Never break hand-written notes.** The resources pane only ever changes one exact line and re-reads the file before each write. Lines it doesn't understand are ignored, never deleted. Alternative: rewrite the whole file from what the pane has in memory. Simpler, but it would erase anything typed in Obsidian since the last read.
+- **Saving in one step (temp file + rename).** If the program crashed halfway through saving, a direct write could leave half a file. A rename is all-or-nothing. The file's permissions are copied over so Obsidian and iCloud see a normal file.
+- **Folder name = sketch name.** The Arduino IDE demands it, so the tab enforces it when creating projects and explains it when opening one that doesn't follow it.
+- **No uploading from the tab.** Only one program can use the board's USB port at a time. Leaving all board work to the IDE avoids "port busy" errors.
+- **Polling instead of file-watching.** The panes check every 1–2 seconds. macOS can notify programs of file changes (FSEvents), but that needs extra libraries. For a handful of small files, checking is instant and simple.
+- **Most recently touched first.** There's no status field (you chose to keep it simple), so the list puts what you worked on last at the top. That works as an informal "in progress".
+- **Delete means Trash, not gone.** `x` never erases a note or project: one wrong key shouldn't cost you your notes. Python's `os.remove` deletes for good; the Trash gives you a way back.
+- **Notes as a second view, not a third pane.** General notes share the projects pane and switch with `Tab`. A third pane would squeeze the projects and resources lists, and both views do the same thing anyway: show a list of notes and preview one. `Project` and `Note` share an interface (same attribute names), a simple form of *duck typing*: code works with anything that has the right attributes, whatever its class.
+- **One script with two modes.** `arduino projects` and `arduino resources` share their drawing code (the `Pane` class), so one file keeps them consistent. The calendar uses two files instead, because its panes share little.
+
+## 6. File map
+
+| File | What it's for |
+|---|---|
+| `bin/arduino` | Both panes. `Pane` holds shared drawing, forms and keys; `Projects` (with its notes view) and `Resources` are the two panes; the functions above them (`scan_projects`, `scan_notes`, `read_resources`…) read and write the vault. |
+| `bin/arduino-tab` | Builds the tab, or jumps to it. |
+| `tmux/tmux.conf` | Binds `Option+a`. |
+| `tmux/keys.txt` | The `Option+?` cheat sheet, including the arduino keys. |
+| `install.sh` | Installs the Arduino IDE and Obsidian if missing, and links `bin/*` into `~/.local/bin`. |
+| `~/Documents/Martin Vault/Arduino/` | Your data: `Resources.md`, `Projects/<name>/<name>.md` and `.ino`. Not in this repo. |
+
+## 7. Glossary
+
+- **Vault:** the folder Obsidian treats as one collection of notes.
+- **Markdown:** plain text with light symbols for formatting (`#` heading, `- [ ]` checkbox, `[text](link)` link).
+- **Sketch:** an Arduino program, saved as a `.ino` file.
+- **Serial monitor:** the IDE window that shows text the board sends back over USB.
+- **tmux pane / window:** a pane is one box in the terminal; a tmux "window" is what the tab bar calls a tab.
+- **curses:** a library for drawing text interfaces that redraw in place, instead of printing line after line.
+- **Polling:** checking something again and again on a timer to notice changes.
+- **Atomic write:** saving so the file is either fully old or fully new, never half-written.
+- **oEmbed:** a standard web address that returns information (like a title) about a link.
+- **Symlink:** a file that points to another file. `install.sh` uses them, so editing this repo changes the live config.
+- **Duck typing:** using objects by what they have (a `name`, a `preview()`), not by what class they are.
+- **Regular expression (regex):** a pattern for matching text, like `CHECK` in `bin/arduino`, which recognises `- [ ] …` lines.

@@ -17,6 +17,13 @@ install_tools() {
 	if [ ! -d "/Applications/Visual Studio Code.app" ]; then
 		brew install --cask visual-studio-code
 	fi
+	# The arduino tab (Option+a) opens sketches and notes in these
+	if [ ! -d "/Applications/Arduino IDE.app" ]; then
+		brew install --cask arduino-ide
+	fi
+	if [ ! -d /Applications/Obsidian.app ]; then
+		brew install --cask obsidian
+	fi
 	for pkg in tmux yazi fish btop fzf lazygit; do
 		brew list --formula "$pkg" >/dev/null 2>&1 || brew install "$pkg"
 	done

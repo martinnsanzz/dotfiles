@@ -1,0 +1,1158 @@
+#!/usr/bin/env python3
+"""The arduino tab's two panes (Option+a, bin/arduino-tab), reading the
+Arduino folder of the Obsidian vault:
+
+  arduino projects    one row per folder in Arduino/Projects/, most recently
+                      touched first, with a preview of its note; Tab shows
+                      the notes next to Resources.md instead (Electronics.md…)
+  arduino resources   the checkbox lines of Arduino/Resources.md
+  arduino dir         prints the Arduino folder (creating it if needed)
+
+Projects:
+  j/k ↑↓     move                    Enter/o  open the sketch in the Arduino IDE
+  n          open the note in Obsidian   f    show the folder in Finder
+  a          new project (folder + note + sketch)   r   re-read
+  x/Delete   move the project's folder to the Trash (asks y/n)
+  tab / 1 2  switch to the notes view: enter opens one in Obsidian, f shows
+             it in Finder, a makes a new one (and opens it), x moves it
+             to the Trash (asks y/n)
+
+Resources:
+  j/k ↑↓     move                    Enter/o  open the link in the browser
+  space      watched / not watched   a        add a video or link
+  x/Delete   delete it (asks y/n)    w        hide / show watched ones
+  n          open Resources.md in Obsidian        r   re-read
+
+A project is a folder with a note and a sketch of the same name, because the
+Arduino IDE only opens a sketch whose folder has its name:
+
+  Arduino/Projects/blink/blink.md
+  Arduino/Projects/blink/blink.ino
+
+Resources.md is plain Markdown; a resource is a checkbox line, optionally
+under ## headings:
+
+  - [ ] [Arduino Uno pinout](https://www.youtube.com/watch?v=...) #basics
+  - [x] https://docs.arduino.cc/built-in-examples/  #reference
+
+Other lines are shown nowhere and never changed. Edits made in Obsidian show
+up within a second, and every write re-reads the file first.
+
+The vault is ~/Documents/Martin Vault (the VAULT line below). ARDUINO_VAULT
+overrides it for one run, e.g. to try things on a copy.
+"""
+
+import curses
+import datetime as dt
+import json
+import locale
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import unicodedata
+import urllib.parse
+
+VAULT = os.path.expanduser(os.environ.get("ARDUINO_VAULT", "~/Documents/Martin Vault"))
+ROOT = os.path.join(VAULT, "Arduino")
+PROJECTS = os.path.join(ROOT, "Projects")
+RESOURCES = os.path.join(ROOT, "Resources.md")
+
+PALETTE = {
+    "dim": (240, curses.COLOR_WHITE),
+    "gray": (245, curses.COLOR_WHITE),
+    "white": (255, curses.COLOR_WHITE),
+    "key": (75, curses.COLOR_BLUE),
+    "teal": (79, curses.COLOR_CYAN),  # Arduino's color, for the pane titles
+    "yellow": (221, curses.COLOR_YELLOW),
+    "red": (203, curses.COLOR_RED),
+    "green": (114, curses.COLOR_GREEN),
+}
+SEL_BG = 237  # background of the selected row
+
+RESOURCES_START = """# Resources
+
+Videos and links for learning electronics. The arduino tab (Option+a) lists
+every checkbox line here, like `- [ ] [Title](link) #topic`, and ticks it
+when watched. Group them under ## headings if you like.
+
+## Videos
+
+"""
+
+NOTE_START = """# {title}
+
+Started: {today}
+
+## Goal
+
+
+## Parts
+
+
+## Wiring
+
+
+## Code
+
+
+## What I learned
+
+
+## Videos
+
+"""
+
+# What the Arduino IDE puts in a new sketch.
+SKETCH_START = """void setup() {
+  // put your setup code here, to run once:
+
+}
+
+void loop() {
+  // put your main code here, to run repeatedly:
+
+}
+"""
+
+
+# ── files ──────────────────────────────────────────────────────────────
+
+def setup():
+    """Creates Arduino/Projects/ and Resources.md the first time."""
+    os.makedirs(PROJECTS, exist_ok=True)
+    if not os.path.exists(RESOURCES):
+        with open(RESOURCES, "w", encoding="utf-8") as f:
+            f.write(RESOURCES_START)
+
+
+def write_text(path, text):
+    """Replaces path with text in one step, keeping its permissions."""
+    try:
+        mode = os.stat(path).st_mode & 0o777
+    except FileNotFoundError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".arduino.")
+    with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def open_in_obsidian(path):
+    # The path form finds the vault by itself, whatever it's called.
+    subprocess.Popen(["open", "obsidian://open?path=" + urllib.parse.quote(path, safe="")])
+
+
+def ago(t):
+    days = (dt.date.today() - dt.date.fromtimestamp(t)).days
+    if days <= 0:
+        return "today"
+    if days == 1:
+        return "yesterday"
+    if days < 30:
+        return f"{days}d ago"
+    if days < 365:
+        return f"{days // 30}mo ago"
+    return f"{days // 365}y ago"
+
+
+# ── projects ───────────────────────────────────────────────────────────
+
+class Project:
+    def __init__(self, path):
+        self.path = path
+        self.name = os.path.basename(path)
+        self.note = self.sketch = self.other_sketch = None
+        self.mtime = os.path.getmtime(path)
+        notes, sketches = [], []
+        for entry in os.scandir(path):
+            if entry.name.startswith(".") or not entry.is_file():
+                continue
+            self.mtime = max(self.mtime, entry.stat().st_mtime)
+            if entry.name.endswith(".md"):
+                notes.append(entry.path)
+            elif entry.name.endswith(".ino"):
+                sketches.append(entry.path)
+        own_note = os.path.join(path, self.name + ".md")
+        own_sketch = os.path.join(path, self.name + ".ino")
+        if own_note in notes:
+            self.note = own_note
+        elif notes:
+            self.note = sorted(notes)[0]
+        if own_sketch in sketches:
+            self.sketch = own_sketch
+        elif sketches:
+            self.other_sketch = sorted(sketches)[0]
+
+    def preview(self):
+        return note_lines(self.note) if self.note else []
+
+
+def note_lines(path):
+    """A note's lines, without the Properties block at the top."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return []
+    if lines and lines[0].strip() == "---":
+        end = next((i for i, l in enumerate(lines[1:], 1) if l.strip() == "---"), 0)
+        lines = lines[end + 1:]
+    return lines
+
+
+def scan_projects():
+    try:
+        entries = [e for e in os.scandir(PROJECTS) if e.is_dir() and not e.name.startswith(".")]
+    except FileNotFoundError:
+        return []
+    projects = []
+    for e in entries:
+        try:
+            projects.append(Project(e.path))
+        except OSError:
+            pass
+    return sorted(projects, key=lambda p: -p.mtime)
+
+
+class Note:
+    """A general note next to Resources.md, like Electronics.md."""
+    def __init__(self, path):
+        self.path = self.note = path
+        self.name = os.path.basename(path)[:-3]
+        self.mtime = os.path.getmtime(path)
+
+    def preview(self):
+        return note_lines(self.path)
+
+
+def scan_notes():
+    try:
+        entries = [e for e in os.scandir(ROOT) if e.is_file() and e.name.endswith(".md")
+                   and not e.name.startswith(".") and e.path != RESOURCES]
+    except FileNotFoundError:
+        return []
+    notes = []
+    for e in entries:
+        try:
+            notes.append(Note(e.path))
+        except OSError:
+            pass
+    return sorted(notes, key=lambda n: -n.mtime)
+
+
+def move_to_trash(path):
+    """Moves a file or folder to the Trash, so Finder's Put Back can
+    restore it."""
+    if os.path.exists("/usr/bin/trash"):  # macOS 15 and later
+        subprocess.run(["/usr/bin/trash", path], check=True, capture_output=True)
+        return
+    trash = os.path.expanduser("~/.Trash")
+    base, ext = os.path.splitext(os.path.basename(path))
+    dest, n = os.path.join(trash, base + ext), 1
+    while os.path.exists(dest):
+        n += 1
+        dest = os.path.join(trash, f"{base} {n}{ext}")
+    os.rename(path, dest)
+
+
+def note_name(title):
+    """'Ohm's law: basics' -> "Ohm's law basics": drops what Obsidian can't
+    have in a note's name (* " \\ / < > : | ? # ^ [ ])."""
+    return " ".join(re.sub(r'[*"\\/<>:|?#^\[\]]', "", title).split()).lstrip(".")
+
+
+def sketch_name(title):
+    """'Blink LED' -> 'Blink-LED': the Arduino IDE allows only letters,
+    numbers, _ . and -, starting with a letter or number, up to 63."""
+    name = re.sub(r"[^A-Za-z0-9_.-]", "", re.sub(r"\s+", "-", title.strip()))
+    return re.sub(r"^[^A-Za-z0-9]+", "", name)[:63]
+
+
+# ── resources ──────────────────────────────────────────────────────────
+
+CHECK = re.compile(r"^\s*[-*+]\s+\[([ xX])\]\s?(.*)$")
+HEADING = re.compile(r"^(#{2,6})\s+(.*?)\s*#*\s*$")
+LINK = re.compile(r"\[([^\]]*)\]\((\S+?)\)")
+URL = re.compile(r"https?://\S+")
+TAG = re.compile(r"(?<!\S)#([\w/-]+)")
+
+
+class Resource:
+    def __init__(self, line_no, raw, m):
+        self.line_no, self.raw = line_no, raw
+        self.done = m.group(1) != " "
+        rest = m.group(2)
+        self.url = ""
+        link = LINK.search(rest)
+        if link:
+            self.url = link.group(2)
+            rest = rest[:link.start()] + link.group(1) + rest[link.end():]
+        else:
+            url = URL.search(rest)
+            if url:
+                self.url = url.group(0)
+                rest = rest[:url.start()] + rest[url.end():]
+        self.tags = TAG.findall(rest)
+        self.title = " ".join(TAG.sub("", rest).split()) or self.url or "(empty)"
+
+
+def read_resources():
+    """[(heading or None, [Resource, ...]), ...] in file order."""
+    try:
+        with open(RESOURCES, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        return []
+    groups = [(None, [])]
+    for i, line in enumerate(lines):
+        h = HEADING.match(line)
+        if h:
+            groups.append((h.group(2), []))
+            continue
+        m = CHECK.match(line)
+        if m:
+            groups[-1][1].append(Resource(i, line, m))
+    return [g for g in groups if g[1]]
+
+
+def edit_resource(res, new_line):
+    """Replaces res's line with new_line (None deletes it). Re-reads the file
+    first; returns False if the line is no longer there."""
+    with open(RESOURCES, encoding="utf-8", newline="") as f:
+        lines = f.read().splitlines(keepends=True)
+    bare = [l.rstrip("\r\n") for l in lines]
+    if res.line_no < len(bare) and bare[res.line_no] == res.raw:
+        i = res.line_no
+    elif bare.count(res.raw) == 1:  # moved, but still there exactly once
+        i = bare.index(res.raw)
+    else:
+        return False
+    if new_line is None:
+        del lines[i]
+    else:
+        lines[i] = new_line + lines[i][len(bare[i]):]
+    write_text(RESOURCES, "".join(lines))
+    return True
+
+
+def toggled(res):
+    m = CHECK.match(res.raw)
+    return res.raw[:m.start(1)] + (" " if res.done else "x") + res.raw[m.end(1):]
+
+
+def append_resource(line):
+    try:
+        with open(RESOURCES, encoding="utf-8", newline="") as f:
+            text = f.read()
+    except FileNotFoundError:
+        text = RESOURCES_START
+    if text and not text.endswith("\n"):
+        text += "\n"
+    write_text(RESOURCES, text + line + "\n")
+
+
+def youtube_title(url):
+    """The video's title from YouTube's public oEmbed endpoint, or ''."""
+    if not re.search(r"(youtube\.com|youtu\.be)/", url):
+        return ""
+    query = urllib.parse.urlencode({"url": url, "format": "json"})
+    # curl, not urllib: macOS's curl trusts the system certificates, while a
+    # python.org Python often has none installed and fails every https request.
+    try:
+        out = subprocess.run(["curl", "-fsS", "-m", "4", "https://www.youtube.com/oembed?" + query],
+                             capture_output=True, text=True, timeout=6).stdout
+        return json.loads(out).get("title", "")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+
+
+# ── text ───────────────────────────────────────────────────────────────
+
+def width(text):
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
+
+def clip(text, n):
+    """Cuts text to n terminal columns (wide characters count double)."""
+    if n <= 0:
+        return ""
+    if width(text) <= n:
+        return text
+    out, used = "", 0
+    for c in text:
+        cw = 2 if unicodedata.east_asian_width(c) in "WF" else 1
+        if used + cw > n - 1:
+            break
+        out, used = out + c, used + cw
+    return out + "…"
+
+
+# ── shared pane ────────────────────────────────────────────────────────
+
+class Pane:
+    """Colors, drawing helpers, the key box and a one-line text form."""
+    KEYS = []
+
+    def __init__(self, stdscr):
+        self.s = stdscr
+        self.sel = 0
+        self.top = 0
+        self.form = None  # {"fields": [...], "labels": {...}, "v": {...}, "focus": i, ...}
+        self.confirm = None
+        self.message, self.message_until = "", 0
+        self.rows = {}  # screen y -> selectable index, from the last draw
+        self.mtime = -1
+
+        curses.curs_set(0)
+        curses.use_default_colors()
+        self.rich = curses.COLORS >= 256
+        self.pairs = {}
+        curses.mousemask(curses.ALL_MOUSE_EVENTS)
+        curses.mouseinterval(0)
+        stdscr.timeout(1000)
+
+    def pair(self, fg, bg=-1):
+        key = (fg, bg)
+        if key not in self.pairs:
+            n = len(self.pairs) + 1
+            if n >= curses.COLOR_PAIRS:
+                return 0
+            curses.init_pair(n, fg, bg)
+            self.pairs[key] = curses.color_pair(n)
+        return self.pairs[key]
+
+    def color(self, name, bg=-1):
+        rich, basic = PALETTE[name]
+        if bg != -1 and not self.rich:
+            bg = curses.COLOR_BLACK
+        return self.pair(rich if self.rich else basic, bg)
+
+    def put(self, y, x, text, color="gray", bold=False, bg=-1):
+        h, w = self.s.getmaxyx()
+        if not (0 <= y < h and 0 <= x < w) or not text:
+            return
+        attr = self.color(color, bg) | (curses.A_BOLD if bold else 0)
+        try:
+            self.s.addstr(y, x, clip(text, w - x) if width(text) > w - x else text, attr)
+        except curses.error:
+            pass
+
+    def fill(self, y, x, n, bg=SEL_BG):
+        self.put(y, x, " " * max(0, n), "white", bg=bg)
+
+    def say(self, text, seconds=3):
+        self.message, self.message_until = text, time.monotonic() + seconds
+
+    def header(self, w, title, right=""):
+        self.put(0, 1, title, "teal", bold=True)
+        self.put(0, w - width(right) - 1, right, "dim")
+        self.put(1, 1, "─" * (w - 2), "dim")
+
+    def draw_keys(self, h, w):
+        """The key box at the bottom; returns its top row."""
+        cells = self.KEYS
+        cell_w = [width(k) + width(d) + 1 for k, d in cells]
+        for cols in range(len(cells), 0, -1):  # as many columns as fit
+            col_w = [max(cell_w[c::cols]) + 2 for c in range(cols)]
+            if sum(col_w) - 2 <= w - 4 or cols == 1:
+                break
+        col_x = [2 + sum(col_w[:c]) for c in range(cols)]
+        rows = -(-len(cells) // cols)
+        bh = rows + 2
+        if h - bh < 6:  # too short: keep the list readable instead
+            return h
+        top = h - bh
+        self.put(top, 0, "╭" + "─" * (w - 2) + "╮", "dim")
+        self.put(top, 2, " keys ", "gray")
+        for r in range(rows):
+            y = top + 1 + r
+            self.put(y, 0, "│", "dim")
+            self.put(y, w - 1, "│", "dim")
+            for c in range(cols):
+                i = r * cols + c
+                if i >= len(cells):
+                    break
+                k, d = cells[i]
+                self.put(y, col_x[c], k, "key", bold=True)
+                self.put(y, col_x[c] + width(k) + 1, d, "gray")
+        self.put(h - 1, 0, "╰" + "─" * (w - 2) + "╯", "dim")
+        return top
+
+    def draw_status(self, y, w):
+        if self.confirm:
+            self.put(y, 1, clip(self.confirm_text(), w - 2), "red", bold=True)
+        elif self.message and time.monotonic() < self.message_until:
+            self.put(y, 1, clip(self.message, w - 2), "yellow")
+
+    def box(self, top, left, h, w, title):
+        self.put(top, left, "╭" + "─" * (w - 2) + "╮", "key")
+        for y in range(top + 1, top + h - 1):
+            self.put(y, left, "│", "key")
+            self.put(y, left + 1, " " * (w - 2), "white")
+            self.put(y, left + w - 1, "│", "key")
+        self.put(top + h - 1, left, "╰" + "─" * (w - 2) + "╯", "key")
+        self.put(top, left + 2, f" {title} ", "white", bold=True)
+
+    def open_form(self, title, fields, labels):
+        self.form = {"title": title, "fields": fields, "labels": labels,
+                     "v": {f: "" for f in fields}, "focus": 0, "error": ""}
+
+    def draw_form(self, h, w):
+        f = self.form
+        bw = min(64, w - 2)
+        bh = len(f["fields"]) + 6
+        top, left = max(0, (h - bh) // 2), max(0, (w - bw) // 2)
+        self.box(top, left, bh, bw, f["title"])
+        label_w = max(width(l) for l in f["labels"].values())
+        vx = left + 3 + label_w
+        vw = bw - (vx - left) - 2
+        for i, name in enumerate(f["fields"]):
+            y = top + 2 + i
+            focused = i == f["focus"]
+            self.put(y, left + 2, f["labels"][name].rjust(label_w), "key" if focused else "dim",
+                     bold=focused)
+            value = f["v"][name]
+            if focused:
+                self.fill(y, vx, vw)
+                shown = value[-(vw - 2):] if width(value) > vw - 2 else value
+                self.put(y, vx, shown + "▏", "white", bold=True, bg=SEL_BG)
+            else:
+                self.put(y, vx, clip(value, vw), "gray")
+        note, color = (f["error"], "red") if f["error"] else (self.form_note(), "dim")
+        self.put(top + bh - 3, left + 2, clip(note, bw - 4), color, bold=color == "red")
+        self.put(top + bh - 2, left + 2, clip("tab next · enter save · esc cancel", bw - 4), "dim")
+
+    def form_note(self):
+        return ""
+
+    def form_key(self, k):
+        f = self.form
+        name = f["fields"][f["focus"]]
+        if k == "\x1b":
+            self.form = None
+            return
+        if k in ("\n", "\r", curses.KEY_ENTER):
+            self.save_form()
+            return
+        if k in ("\t", curses.KEY_DOWN):
+            f["focus"] = (f["focus"] + 1) % len(f["fields"])
+        elif k in (curses.KEY_BTAB, curses.KEY_UP):
+            f["focus"] = (f["focus"] - 1) % len(f["fields"])
+        elif k in ("\x7f", "\b", curses.KEY_BACKSPACE):
+            f["v"][name] = f["v"][name][:-1]
+        elif k == "\x15":  # Ctrl+U clears the field
+            f["v"][name] = ""
+        elif isinstance(k, str) and k.isprintable():
+            f["v"][name] += k
+        f["error"] = ""
+
+    def scroll(self, n_rows, count):
+        """Keeps the selection inside a list n_rows tall."""
+        self.sel = max(0, min(self.sel, count - 1))
+        self.top = min(self.top, self.sel)
+        self.top = max(self.top, self.sel - n_rows + 1, 0)
+
+    def key(self, k):
+        if self.form:
+            self.form_key(k)
+            return
+        if self.confirm:
+            item, self.confirm = self.confirm, None
+            if k in ("y", "Y"):
+                self.confirmed(item)
+            return
+        if k == curses.KEY_MOUSE:
+            self.mouse()
+            return
+        n = self.count()
+        if k in ("j", curses.KEY_DOWN):
+            self.sel = min(self.sel + 1, n - 1)
+        elif k in ("k", curses.KEY_UP):
+            self.sel = max(self.sel - 1, 0)
+        elif k in ("g", curses.KEY_HOME):
+            self.sel = 0
+        elif k in ("G", curses.KEY_END):
+            self.sel = max(n - 1, 0)
+        elif k == "r":
+            self.mtime = -1
+            self.say("re-read")
+        else:
+            self.action(k)
+
+    def mouse(self):
+        try:
+            _, x, y, _, bstate = curses.getmouse()
+        except curses.error:
+            return
+        if bstate & getattr(curses, "BUTTON4_PRESSED", 0):
+            self.sel = max(self.sel - 1, 0)
+        elif bstate & getattr(curses, "BUTTON5_PRESSED", 0x200000):
+            self.sel = min(self.sel + 1, self.count() - 1)
+        elif bstate & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED):
+            if y == 0:
+                self.header_clicked(x)
+            elif y in self.rows:
+                self.sel = self.rows[y]
+                self.clicked(x)
+
+    def clicked(self, x):
+        pass
+
+    def header_clicked(self, x):
+        pass
+
+
+# ── projects pane ──────────────────────────────────────────────────────
+
+class Projects(Pane):
+    """The left pane, with two views switched by Tab: the projects, and the
+    general notes next to Resources.md."""
+    VIEWS = ("projects", "notes")
+    VIEW_KEYS = {
+        "projects": [("tab", "notes"), ("j/k", "move"), ("enter", "Arduino IDE"), ("n", "note"),
+                     ("f", "Finder"), ("a", "new"), ("x", "delete"), ("r", "reload")],
+        "notes": [("tab", "projects"), ("j/k", "move"), ("enter", "Obsidian"), ("f", "Finder"),
+                  ("a", "new note"), ("x", "delete"), ("r", "reload")],
+    }
+
+    def __init__(self, stdscr):
+        super().__init__(stdscr)
+        self.view = "projects"
+        self.KEYS = self.VIEW_KEYS[self.view]
+        self.lists = {"projects": [], "notes": []}
+        self.places = {}  # view -> (sel, top) while the other view is shown
+        self.checked = 0
+
+    def load(self):
+        # Folders can change anywhere inside, so rescan every couple of seconds.
+        if self.mtime != -1 and time.monotonic() - self.checked < 2:
+            return
+        self.checked, self.mtime = time.monotonic(), 0
+        name = self.selected().name if self.selected() else None
+        self.lists = {"projects": scan_projects(), "notes": scan_notes()}
+        self.select(name)
+
+    def items(self):
+        return self.lists[self.view]
+
+    def count(self):
+        return len(self.items())
+
+    def selected(self):
+        items = self.items()
+        return items[self.sel] if 0 <= self.sel < len(items) else None
+
+    def select(self, name):
+        self.sel = next((i for i, it in enumerate(self.items()) if it.name == name), self.sel)
+
+    def switch(self, view):
+        if view == self.view:
+            return
+        self.places[self.view] = (self.sel, self.top)
+        self.view = view
+        self.KEYS = self.VIEW_KEYS[view]
+        self.sel, self.top = self.places.get(view, (0, 0))
+
+    # ── actions ────────────────────────────────────────────────────────
+
+    def action(self, k):
+        if k in ("\t", curses.KEY_BTAB):
+            self.switch("notes" if self.view == "projects" else "projects")
+            return
+        if k in ("1", "2"):
+            self.switch(self.VIEWS[int(k) - 1])
+            return
+        if k == "a":
+            if self.view == "projects":
+                self.open_form("New project", ["title"], {"title": "Name"})
+            else:
+                self.open_form("New note", ["title"], {"title": "Name"})
+            return
+        it = self.selected()
+        if not it:
+            if k in ("\n", "\r", curses.KEY_ENTER, "o", "n", "f", "x", curses.KEY_DC):
+                self.say(f"no {self.view} yet · a makes one")
+            return
+        if self.view == "notes":
+            if k in ("\n", "\r", curses.KEY_ENTER, "o", "n"):
+                open_in_obsidian(it.path)
+                self.say(f"opening {it.name} in Obsidian")
+            elif k == "f":
+                subprocess.Popen(["open", "-R", it.path])  # Finder, with the file selected
+            elif k in ("x", curses.KEY_DC):
+                self.confirm = it
+            return
+        if k in ("\n", "\r", curses.KEY_ENTER, "o"):
+            self.open_sketch(it)
+        elif k == "n":
+            if not it.note:
+                it.note = os.path.join(it.path, it.name + ".md")
+                with open(it.note, "w", encoding="utf-8") as f:
+                    f.write(NOTE_START.format(title=it.name, today=dt.date.today()))
+                self.mtime = -1
+            open_in_obsidian(it.note)
+            self.say(f"opening {os.path.basename(it.note)} in Obsidian")
+        elif k == "f":
+            subprocess.Popen(["open", it.path])
+        elif k in ("x", curses.KEY_DC):
+            self.confirm = it
+
+    def confirm_text(self):
+        it = self.confirm
+        if isinstance(it, Project):
+            return f"move project '{it.name}' (notes and code) to the Trash? y/n"
+        return f"move '{it.name}' to the Trash? y/n"
+
+    def confirmed(self, it):
+        """Moves a note, or a project's whole folder, to the Trash."""
+        try:
+            move_to_trash(it.path)
+        except (OSError, subprocess.CalledProcessError) as e:
+            self.say(f"couldn't delete it: {e}", 5)
+            return
+        self.lists = {"projects": scan_projects(), "notes": scan_notes()}
+        self.sel = max(0, min(self.sel, self.count() - 1))
+        self.say(f"moved {it.name} to the Trash (Finder can put it back)")
+
+    def open_sketch(self, p):
+        if not p.sketch and p.other_sketch:
+            # The IDE would offer to move it into a new folder; say why instead.
+            self.say(f"rename {os.path.basename(p.other_sketch)} to {p.name}.ino: "
+                     "the IDE needs the folder's name", 6)
+            return
+        if not p.sketch:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}", p.name):
+                self.say(f"'{p.name}' can't be a sketch name (letters, numbers, _ . -)", 6)
+                return
+            p.sketch = os.path.join(p.path, p.name + ".ino")
+            with open(p.sketch, "w", encoding="utf-8") as f:
+                f.write(SKETCH_START)
+            self.mtime = -1
+        subprocess.Popen(["open", "-a", "Arduino IDE", p.sketch])
+        self.say(f"opening {p.name}.ino in the Arduino IDE")
+
+    def form_note(self):
+        title = self.form["v"]["title"]
+        if self.view == "notes":
+            name = note_name(title)
+            return f"→ Arduino/{name}.md, opened in Obsidian" if name else "e.g. Electronics"
+        name = sketch_name(title)
+        return f"→ Projects/{name}/{name}.md + .ino" if name else "e.g. Blink LED"
+
+    def save_form(self):
+        if self.view == "notes":
+            self.save_note()
+            return
+        title = " ".join(self.form["v"]["title"].split())
+        name = sketch_name(title)
+        if not name:
+            self.form["error"] = "give it a name with letters or numbers"
+            return
+        path = os.path.join(PROJECTS, name)
+        if os.path.exists(path):
+            self.form["error"] = f"Projects/{name} already exists"
+            return
+        try:
+            os.makedirs(path)
+            with open(os.path.join(path, name + ".md"), "w", encoding="utf-8") as f:
+                f.write(NOTE_START.format(title=title, today=dt.date.today()))
+            with open(os.path.join(path, name + ".ino"), "w", encoding="utf-8") as f:
+                f.write(SKETCH_START)
+        except OSError as e:
+            self.form["error"] = f"couldn't create it: {e}"
+            return
+        self.form = None
+        self.lists["projects"] = scan_projects()
+        self.select(name)
+        self.say(f"made {name} · enter opens the sketch, n the note")
+
+    def save_note(self):
+        name = note_name(self.form["v"]["title"])
+        if not name:
+            self.form["error"] = "give it a name"
+            return
+        path = os.path.join(ROOT, name + ".md")
+        if os.path.exists(path):
+            self.form["error"] = f"{name}.md already exists"
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(f"# {name}\n\n")
+        except OSError as e:
+            self.form["error"] = f"couldn't create it: {e}"
+            return
+        self.form = None
+        self.lists["notes"] = scan_notes()
+        self.select(name)
+        open_in_obsidian(path)
+        self.say(f"made {name}.md · opening it in Obsidian")
+
+    # ── drawing ────────────────────────────────────────────────────────
+
+    def draw(self):
+        s = self.s
+        h, w = s.getmaxyx()
+        s.erase()
+        items = self.items()
+        n = len(items)
+        self.header(w, "", f"{n} {self.view if n != 1 else self.view[:-1]}" if n else "")
+        # Both view names as tabs at the top; the shown one is highlighted.
+        x = 1
+        for i, view in enumerate(self.VIEWS):
+            label = f" {view.capitalize()} "
+            if view == self.view:
+                self.put(0, x, label, "teal", bold=True, bg=SEL_BG)
+            else:
+                self.put(0, x, label, "dim")
+            x += width(label) + 1
+        box_top = self.draw_keys(h, w)
+        status = box_top - 1
+        top, bottom = 2, status - 1  # inclusive
+        self.rows = {}
+        if not items:
+            if self.view == "projects":
+                self.put(top + 1, 1, clip("No projects yet · a makes one", w - 2), "dim")
+                where = PROJECTS
+            else:
+                self.put(top + 1, 1, clip("No notes yet · a makes one", w - 2), "dim")
+                where = ROOT
+            self.put(top + 2, 1, clip(where.replace(os.path.expanduser("~"), "~"), w - 2), "dim")
+        else:
+            # The list gets up to half the room; the selected note fills the rest.
+            space = bottom - top + 1
+            list_h = max(1, min(n, space // 2 if space >= 8 else space))
+            self.draw_list(top, list_h, w)
+            self.draw_preview(top + list_h + 1, bottom, w)
+        self.draw_status(status, w)
+        if self.form:
+            self.draw_form(h, w)
+        s.refresh()
+
+    def draw_list(self, top, n_rows, w):
+        items = self.items()
+        self.scroll(n_rows, len(items))
+        for row, idx in enumerate(range(self.top, min(len(items), self.top + n_rows))):
+            it, y = items[idx], top + row
+            self.rows[y] = idx
+            sel = idx == self.sel and not self.form
+            bg = SEL_BG if sel else -1
+            if sel:
+                self.fill(y, 0, w)
+            when = ago(it.mtime)
+            if self.view == "projects":
+                mark, mark_color = ("●", "teal") if it.sketch else ("○", "dim")
+            else:
+                mark, mark_color = "≡", "gray"
+            self.put(y, 1, mark, mark_color, bg=bg)
+            self.put(y, 3, clip(it.name, w - width(when) - 6), "white", bold=sel, bg=bg)
+            self.put(y, w - width(when) - 1, when, "dim", bg=bg)
+        if self.top > 0:
+            self.put(top, w - 2, "↑", "dim")
+        if self.top + n_rows < len(items):
+            self.put(top + n_rows - 1, w - 2, "↓", "dim")
+
+    def draw_preview(self, top, bottom, w):
+        it = self.selected()
+        if not it or top > bottom:
+            return
+        label = os.path.basename(it.note) if it.note else "no note · n makes one"
+        self.put(top - 1, 1, "─" * (w - 2), "dim")
+        self.put(top - 1, 2, f" {label} ", "gray")
+        lines = it.preview()
+        if not any(l.strip() and l.lstrip("# ").strip() != it.name for l in lines) and it.note:
+            lines = lines + ["", "(empty · enter opens it in Obsidian)" if self.view == "notes"
+                             else "(empty · n opens it in Obsidian)"]
+        y, prev = top, ""
+        for line in lines:
+            if y > bottom:
+                break
+            if not line.strip() and (y == top or not prev.strip()):
+                prev = line
+                continue  # no leading or doubled blank lines
+            prev = line
+            if line.lstrip().startswith("#"):
+                self.put(y, 1, clip(line.lstrip("# ").strip(), w - 2), "key", bold=True)
+            else:
+                self.put(y, 1, clip(line.replace("\t", "  "), w - 2), "gray")
+            y += 1
+
+    def header_clicked(self, x):
+        self.switch("projects" if x < 12 else "notes")
+
+
+# ── resources pane ─────────────────────────────────────────────────────
+
+class Resources(Pane):
+    KEYS = [("j/k", "move"), ("enter", "open"), ("spc", "watched"), ("a", "add"),
+            ("x", "delete"), ("w", "hide watched"), ("n", "Obsidian"), ("r", "reload")]
+
+    def __init__(self, stdscr):
+        super().__init__(stdscr)
+        self.groups = []
+        self.hide_done = False
+
+    def load(self):
+        try:
+            mtime = os.path.getmtime(RESOURCES)
+        except FileNotFoundError:
+            mtime = None
+        if mtime == self.mtime:
+            return
+        self.mtime = mtime
+        try:
+            self.groups = read_resources()
+        except (OSError, UnicodeDecodeError) as e:
+            self.say(f"couldn't read Resources.md: {e}", 5)
+
+    def shown(self):
+        """[(heading, [Resource, ...]), ...] with watched ones hidden if asked."""
+        out = []
+        for head, items in self.groups:
+            items = [r for r in items if not (self.hide_done and r.done)]
+            if items:
+                out.append((head, items))
+        return out
+
+    def flat(self):
+        return [r for _, items in self.shown() for r in items]
+
+    def count(self):
+        return len(self.flat())
+
+    def selected(self):
+        flat = self.flat()
+        return flat[self.sel] if 0 <= self.sel < len(flat) else None
+
+    def follow(self, line_no):
+        flat = self.flat()
+        self.sel = next((i for i, r in enumerate(flat) if r.line_no == line_no), self.sel)
+
+    # ── actions ────────────────────────────────────────────────────────
+
+    def change(self, res, new_line):
+        """Writes one line change; False (and a message) if it didn't apply."""
+        try:
+            ok = edit_resource(res, new_line)
+        except OSError as e:
+            self.say(f"couldn't save: {e}", 5)
+            return False
+        self.mtime = -1
+        self.load()
+        if not ok:
+            self.say("Resources.md changed meanwhile · try again", 5)
+        return ok
+
+    def toggle(self, res):
+        if self.change(res, toggled(res)):
+            self.follow(res.line_no)
+
+    def action(self, k):
+        if k == "a":
+            self.open_form("Add a video or link", ["url", "title", "topic"],
+                           {"url": "Link", "title": "Title", "topic": "Topic"})
+            return
+        if k == "w":
+            self.hide_done = not self.hide_done
+            self.say("watched ones hidden" if self.hide_done else "showing watched ones")
+            return
+        if k == "n":
+            open_in_obsidian(RESOURCES)
+            self.say("opening Resources.md in Obsidian")
+            return
+        res = self.selected()
+        if not res:
+            if k in ("\n", "\r", curses.KEY_ENTER, "o", " ", "x", curses.KEY_DC):
+                self.say("nothing here yet · a adds one")
+            return
+        if k in ("\n", "\r", curses.KEY_ENTER, "o"):
+            if res.url:
+                subprocess.Popen(["open", res.url])
+                self.say("opening " + res.title)
+            else:
+                self.say("that line has no link")
+        elif k == " ":
+            self.toggle(res)
+        elif k in ("x", curses.KEY_DC):
+            self.confirm = res
+
+    def confirm_text(self):
+        return f"delete '{self.confirm.title}'? y/n"
+
+    def confirmed(self, res):
+        if self.change(res, None):
+            self.say("deleted: " + res.title)
+
+    def clicked(self, x):
+        if x <= 4 and self.selected():
+            self.toggle(self.selected())
+
+    def form_note(self):
+        v = self.form["v"]
+        if self.form["fields"][self.form["focus"]] == "title" and not v["title"]:
+            return "empty = the video's title from YouTube"
+        if self.form["fields"][self.form["focus"]] == "topic":
+            return "e.g. basics, sensors, motors (more than one: spaces)"
+        return "paste with Cmd+V"
+
+    def save_form(self):
+        v = self.form["v"]
+        url = v["url"].strip()
+        if not URL.fullmatch(url):
+            self.form["error"] = "the link should start with https://"
+            return
+        title = " ".join(v["title"].split())
+        if not title:
+            self.form["error"] = ""
+            self.say("getting the title from YouTube…", 5)
+            self.draw()
+            title = youtube_title(url)
+        title = title.replace("[", "(").replace("]", ")")
+        tags = ["#" + t.lstrip("#") for t in re.split(r"[\s,]+", v["topic"]) if t.strip("#")]
+        line = "- [ ] " + (f"[{title}]({url})" if title else url)
+        if tags:
+            line += " " + " ".join(tags)
+        try:
+            append_resource(line)
+        except OSError as e:
+            self.form["error"] = f"couldn't save: {e}"
+            return
+        self.form = None
+        self.mtime = -1
+        self.load()
+        self.sel = max(0, self.count() - 1)  # added at the end of the file
+        self.say("added: " + (title or url))
+
+    # ── drawing ────────────────────────────────────────────────────────
+
+    def draw(self):
+        s = self.s
+        h, w = s.getmaxyx()
+        s.erase()
+        flat = [r for _, items in self.groups for r in items]
+        left = sum(1 for r in flat if not r.done)
+        self.header(w, "Resources", f"{left} to watch" if left else "")
+        box_top = self.draw_keys(h, w)
+        status = box_top - 1
+        self.draw_list(2, status - 1, w)
+        self.draw_status(status, w)
+        if self.form:
+            self.draw_form(h, w)
+        s.refresh()
+
+    def draw_list(self, top, bottom, w):
+        self.rows = {}
+        shown = self.shown()
+        if not shown:
+            msg = "All watched · w shows them" if self.groups else "Nothing saved yet · a adds a video"
+            self.put(top + 1, 1, clip(msg, w - 2), "dim")
+            return
+        # Lay out every row (headings included), then scroll so the selected
+        # resource is visible.
+        lines, sel_line, idx = [], 0, 0
+        for head, items in shown:
+            if head is not None:
+                if lines:
+                    lines.append(None)
+                lines.append(head)
+            for r in items:
+                if idx == self.sel:
+                    sel_line = len(lines)
+                lines.append((idx, r))
+                idx += 1
+        n_rows = bottom - top + 1
+        if n_rows <= 0:
+            return
+        self.sel = max(0, min(self.sel, idx - 1))
+        self.top = min(self.top, sel_line)
+        self.top = max(self.top, sel_line - n_rows + 1, 0)
+        if self.top and sel_line - self.top < n_rows - 1 and isinstance(lines[self.top - 1], str):
+            self.top -= 1  # show the heading above the top resource
+        for row, line in enumerate(lines[self.top:self.top + n_rows]):
+            y = top + row
+            if line is None:
+                continue
+            if isinstance(line, str):
+                self.put(y, 1, clip(line, w - 2), "key", bold=True)
+                continue
+            i, r = line
+            self.rows[y] = i
+            sel = i == self.sel and not self.form
+            bg = SEL_BG if sel else -1
+            if sel:
+                self.fill(y, 0, w)
+            self.put(y, 1, " ✓ " if r.done else "[ ]", "green" if r.done else "gray", bg=bg)
+            tags = " ".join("#" + t for t in r.tags)
+            tags_w = width(tags) + 1 if tags and w > 40 else 0
+            self.put(y, 5, clip(r.title, w - 6 - tags_w), "dim" if r.done else "white",
+                     bold=sel, bg=bg)
+            if tags_w:
+                self.put(y, w - tags_w, tags, "dim", bg=bg)
+        if self.top > 0:
+            self.put(top, w - 2, "↑", "dim")
+        if self.top + n_rows < len(lines):
+            self.put(bottom, w - 2, "↓", "dim")
+
+
+# ── main ───────────────────────────────────────────────────────────────
+
+def read_key(stdscr):
+    """Next key: a str for characters (UTF-8 decoded), an int for curses keys.
+    Raises curses.error when nothing was pressed (this curses has no get_wch)."""
+    ch = stdscr.getch()
+    if ch == -1:
+        raise curses.error("no input")
+    if ch >= 256:
+        return ch
+    if ch < 0x80:
+        return chr(ch)
+    need = 1 if ch >> 5 == 0b110 else 2 if ch >> 4 == 0b1110 else 3 if ch >> 3 == 0b11110 else 0
+    raw = bytes([ch])
+    for _ in range(need):
+        nxt = stdscr.getch()
+        if not 0x80 <= nxt < 0xC0:
+            break
+        raw += bytes([nxt])
+    return raw.decode("utf-8", "replace")
+
+
+def run(stdscr, kind):
+    app = kind(stdscr)
+    while True:
+        app.load()
+        app.draw()
+        try:
+            k = read_key(stdscr)
+        except curses.error:
+            continue
+        except KeyboardInterrupt:
+            return
+        if k == curses.KEY_RESIZE:
+            continue
+        if k == "q" and not app.form and not app.confirm:
+            return
+        app.key(k)
+
+
+if __name__ == "__main__":
+    mode = sys.argv[1] if len(sys.argv) > 1 else ""
+    panes = {"projects": Projects, "resources": Resources}
+    if mode not in panes and mode != "dir":
+        print("usage: arduino projects|resources|dir", file=sys.stderr)
+        sys.exit(1)
+    if not os.path.isdir(VAULT):
+        print(f"No vault at {VAULT} (change VAULT in bin/arduino)", file=sys.stderr)
+        sys.exit(1)
+    setup()
+    if mode == "dir":
+        print(ROOT)
+        sys.exit()
+    locale.setlocale(locale.LC_ALL, "")
+    os.environ.setdefault("ESCDELAY", "25")
+    try:
+        curses.wrapper(run, panes[mode])
+    except KeyboardInterrupt:
+        pass
