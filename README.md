@@ -71,8 +71,8 @@ Two shortcuts open a project picker (`~` and the folders in `~/Projects`). `Opti
 └────────────────────────────────────────┘
 ```
 
-- **projects** (`bin/arduino projects`): every project folder, the most recently touched first, with a preview of the selected one's note. `Enter` opens its sketch in the Arduino IDE, `n` its note in Obsidian, and `a` makes a new project (folder, note and sketch). `Tab` switches the pane to **notes**: your general notes next to `Resources.md`, like `Electronics.md`. See [Arduino tab](#arduino-tab).
-- **resources** (`bin/arduino resources`): the videos and links in `Resources.md`. `Enter` opens one in the browser, `Space` ticks it as watched, `a` adds one (leave the title empty and it's taken from YouTube).
+- **projects** (`bin/arduino projects`): every project folder, the most recently touched first, with a preview of the selected one's note. `Enter` opens its sketch in the Arduino IDE, `n` its note in Obsidian, and `a` makes a new project (folder, note and sketch). `Tab` switches the pane to **notes**: your general notes in `Arduino/`, like `Electronics.md`, plus `Resources.md` itself. See [Arduino tab](#arduino-tab).
+- **resources** (`bin/arduino resources`): the videos and links in `Resources.md`. `Enter` opens one in the browser, `Space` ticks it as watched, `a` adds one under the `##` section you pick (leave the title empty and it's taken from YouTube).
 
 `Option+e` opens a **file tree** (yazi) in a popup over any tab, in the folder of the pane you're in. Hovering a file previews it; Enter opens it in vim in the popup, and quitting vim (or `q` in the tree) closes the popup. To point Claude at a file, type `@` and its name in the claude pane.
 
@@ -246,14 +246,14 @@ A project's sketch must have the same name as its folder: the Arduino IDE only o
 | `Enter` / `o` | Open the sketch in the Arduino IDE |
 | `n` | Open the note in Obsidian (makes one from the template if there's none) |
 | `f` | Show the folder in Finder |
-| `a` | New project: folder, note (Goal, Parts, Wiring, Code, What I learned, Videos) and an empty sketch |
+| `a` | New project: folder, note (Goal, Parts, Code, What I learned, Videos) and an empty sketch |
 | `x` / `Delete` | Move the whole project folder (notes and code) to the Trash (asks `y`/`n`); Finder's Put Back restores it |
 | `r` | Re-read (it also rescans by itself every 2 seconds) |
 | `Tab` (or `1`/`2`, or click the name at the top) | Switch between Projects and Notes |
 
 ### Notes
 
-The same pane's second view (`Tab`), for notes that aren't about one project: what you learn about electronics in general, components, formulas. They're the `.md` files directly in `Arduino/`, next to `Resources.md` (which is left out, since the right pane shows it), most recently edited first, with the selected one previewed below.
+The same pane's second view (`Tab`), for notes that aren't about one project: what you learn about electronics in general, components, formulas. They're the `.md` files directly in `Arduino/`, most recently edited first, with the selected one previewed below. `Resources.md` is listed too, so `Enter` on it opens the whole list in Obsidian; `x` refuses to trash it, since the resources pane depends on it.
 
 | Keys | Action |
 |---|---|
@@ -273,18 +273,26 @@ Notes made in Obsidian show up here too, as long as they're directly in `Arduino
 | `j`/`k` or arrows | Move |
 | `Enter` / `o` | Open the video or link in the browser |
 | `Space` (or click its `[ ]`) | Watched / not watched |
-| `a` | Add one: Link, Title, Topic. An empty title is fetched from YouTube |
+| `a` | Add one: Link, Title, Topic, Section. An empty title is fetched from YouTube |
 | `x` / `Delete` | Delete it (asks `y`/`n`) |
 | `w` | Hide / show the watched ones |
 | `n` | Open `Resources.md` in Obsidian |
 
-A resource is any checkbox line in `Resources.md`, so adding them in Obsidian works just as well. `## Headings` group them in the pane, new ones from `a` go at the end of the file, and lines that aren't checkboxes (your own notes) are left alone:
+A resource is any checkbox line in `Resources.md`, so adding them in Obsidian works just as well. `## Headings` group them into sections, and lines that aren't checkboxes (your own notes) are left alone:
 
 ```markdown
 ## Videos
 - [ ] [Arduino Uno pinout](https://www.youtube.com/watch?v=...) #basics
 - [x] https://docs.arduino.cc/built-in-examples/ #reference
 ```
+
+The form's **Section** field says where a new one goes. It starts on the section of the resource you have selected; `←`/`→` steps through the existing sections, or type a name:
+
+- an existing section (capitals don't matter): the link goes at the end of it, after its last line;
+- a new name: a `## <name>` heading is added at the end of the file with the link under it;
+- empty: the link goes at the very end of the file.
+
+The note under the form tells you which of these will happen before you press `Enter`.
 
 Every change re-reads the file first and touches only that one line, so it never overwrites what you just typed in Obsidian. If the line changed in the meantime, it says so and does nothing.
 

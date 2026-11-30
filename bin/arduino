@@ -4,7 +4,8 @@ Arduino folder of the Obsidian vault:
 
   arduino projects    one row per folder in Arduino/Projects/, most recently
                       touched first, with a preview of its note; Tab shows
-                      the notes next to Resources.md instead (Electronics.md…)
+                      the notes in Arduino/ instead (Electronics.md…,
+                      Resources.md too)
   arduino resources   the checkbox lines of Arduino/Resources.md
   arduino dir         prints the Arduino folder (creating it if needed)
 
@@ -19,7 +20,9 @@ Projects:
 
 Resources:
   j/k ↑↓     move                    Enter/o  open the link in the browser
-  space      watched / not watched   a        add a video or link
+  space      watched / not watched   a        add a video or link, under a
+                                              ## section (←/→ picks one,
+                                              or type a new name)
   x/Delete   delete it (asks y/n)    w        hide / show watched ones
   n          open Resources.md in Obsidian        r   re-read
 
@@ -90,9 +93,6 @@ Started: {today}
 
 
 ## Parts
-
-
-## Wiring
 
 
 ## Code
@@ -219,7 +219,7 @@ def scan_projects():
 
 
 class Note:
-    """A general note next to Resources.md, like Electronics.md."""
+    """A general note in Arduino/, like Electronics.md (or Resources.md)."""
     def __init__(self, path):
         self.path = self.note = path
         self.name = os.path.basename(path)[:-3]
@@ -232,7 +232,7 @@ class Note:
 def scan_notes():
     try:
         entries = [e for e in os.scandir(ROOT) if e.is_file() and e.name.endswith(".md")
-                   and not e.name.startswith(".") and e.path != RESOURCES]
+                   and not e.name.startswith(".")]
     except FileNotFoundError:
         return []
     notes = []
@@ -301,7 +301,8 @@ class Resource:
 
 
 def read_resources():
-    """[(heading or None, [Resource, ...]), ...] in file order."""
+    """[(heading or None, [Resource, ...]), ...] in file order, including
+    headings with no resources under them yet."""
     try:
         with open(RESOURCES, encoding="utf-8") as f:
             lines = f.read().splitlines()
@@ -316,7 +317,7 @@ def read_resources():
         m = CHECK.match(line)
         if m:
             groups[-1][1].append(Resource(i, line, m))
-    return [g for g in groups if g[1]]
+    return [g for g in groups if g[0] is not None or g[1]]
 
 
 def edit_resource(res, new_line):
@@ -344,15 +345,51 @@ def toggled(res):
     return res.raw[:m.start(1)] + (" " if res.done else "x") + res.raw[m.end(1):]
 
 
-def append_resource(line):
+def add_resource(line, section):
+    """Puts line at the end of the ## section with that name (any case),
+    making the section at the end of the file if there's none; an empty
+    section means the end of the file. Returns the new line's number."""
     try:
         with open(RESOURCES, encoding="utf-8", newline="") as f:
             text = f.read()
     except FileNotFoundError:
         text = RESOURCES_START
-    if text and not text.endswith("\n"):
-        text += "\n"
-    write_text(RESOURCES, text + line + "\n")
+    lines = text.splitlines(keepends=True)
+    nl = "\r\n" if lines and lines[0].endswith("\r\n") else "\n"
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += nl
+    start = None
+    for i, l in enumerate(lines):
+        h = HEADING.match(l.rstrip("\r\n"))
+        if h and section and h.group(2).casefold() == section.casefold():
+            start, level = i, len(h.group(1))
+            break
+    if start is None:
+        if section:
+            if lines and lines[-1].strip():
+                lines.append(nl)
+            lines += ["## " + section + nl, nl]
+        lines.append(line + nl)
+        write_text(RESOURCES, "".join(lines))
+        return len(lines) - 1
+    # The section ends at the next heading of the same or a higher level;
+    # the line goes after its last non-blank line, before any blank ones.
+    end = start + 1
+    while end < len(lines):
+        h = HEADING.match(lines[end].rstrip("\r\n"))
+        if h and len(h.group(1)) <= level:
+            break
+        end += 1
+    while end > start + 1 and not lines[end - 1].strip():
+        end -= 1
+    lines.insert(end, line + nl)
+    write_text(RESOURCES, "".join(lines))
+    return end
+
+
+def clean_section(text):
+    """'## Sensors ' -> 'Sensors': the typed name without heading marks."""
+    return " ".join(text.strip().lstrip("#").split())
 
 
 def youtube_title(url):
@@ -610,7 +647,7 @@ class Pane:
 
 class Projects(Pane):
     """The left pane, with two views switched by Tab: the projects, and the
-    general notes next to Resources.md."""
+    general notes in Arduino/ (Resources.md among them)."""
     VIEWS = ("projects", "notes")
     VIEW_KEYS = {
         "projects": [("tab", "notes"), ("j/k", "move"), ("enter", "Arduino IDE"), ("n", "note"),
@@ -684,7 +721,10 @@ class Projects(Pane):
             elif k == "f":
                 subprocess.Popen(["open", "-R", it.path])  # Finder, with the file selected
             elif k in ("x", curses.KEY_DC):
-                self.confirm = it
+                if it.path == RESOURCES:
+                    self.say("Resources.md holds the resources pane · delete it in Finder", 5)
+                else:
+                    self.confirm = it
             return
         if k in ("\n", "\r", curses.KEY_ENTER, "o"):
             self.open_sketch(it)
@@ -893,6 +933,7 @@ class Resources(Pane):
     def __init__(self, stdscr):
         super().__init__(stdscr)
         self.groups = []
+        self.sections = []  # every ## heading, for the add form
         self.hide_done = False
 
     def load(self):
@@ -905,6 +946,7 @@ class Resources(Pane):
         self.mtime = mtime
         try:
             self.groups = read_resources()
+            self.sections = list(dict.fromkeys(h for h, _ in self.groups if h))
         except (OSError, UnicodeDecodeError) as e:
             self.say(f"couldn't read Resources.md: {e}", 5)
 
@@ -926,6 +968,9 @@ class Resources(Pane):
     def selected(self):
         flat = self.flat()
         return flat[self.sel] if 0 <= self.sel < len(flat) else None
+
+    def section_of(self, res):
+        return next((head for head, items in self.groups if res in items), None)
 
     def follow(self, line_no):
         flat = self.flat()
@@ -952,8 +997,13 @@ class Resources(Pane):
 
     def action(self, k):
         if k == "a":
-            self.open_form("Add a video or link", ["url", "title", "topic"],
-                           {"url": "Link", "title": "Title", "topic": "Topic"})
+            self.open_form("Add a video or link", ["url", "title", "topic", "section"],
+                           {"url": "Link", "title": "Title", "topic": "Topic",
+                            "section": "Section"})
+            # Starts in the selected resource's section, or the last one.
+            res = self.selected()
+            head = self.section_of(res) if res else None
+            self.form["v"]["section"] = head or (self.sections[-1] if self.sections else "")
             return
         if k == "w":
             self.hide_done = not self.hide_done
@@ -990,12 +1040,37 @@ class Resources(Pane):
         if x <= 4 and self.selected():
             self.toggle(self.selected())
 
+    def form_key(self, k):
+        """←/→ on the Section field steps through the existing sections."""
+        f = self.form
+        if f["fields"][f["focus"]] == "section" and k in (curses.KEY_LEFT, curses.KEY_RIGHT):
+            if self.sections:
+                names = [n.casefold() for n in self.sections]
+                cur = f["v"]["section"].strip().casefold()
+                step = 1 if k == curses.KEY_RIGHT else -1
+                if cur in names:
+                    i = (names.index(cur) + step) % len(names)
+                else:
+                    i = 0 if step == 1 else len(names) - 1
+                f["v"]["section"] = self.sections[i]
+                f["error"] = ""
+            return
+        super().form_key(k)
+
     def form_note(self):
         v = self.form["v"]
-        if self.form["fields"][self.form["focus"]] == "title" and not v["title"]:
+        field = self.form["fields"][self.form["focus"]]
+        if field == "title" and not v["title"]:
             return "empty = the video's title from YouTube"
-        if self.form["fields"][self.form["focus"]] == "topic":
+        if field == "topic":
             return "e.g. basics, sensors, motors (more than one: spaces)"
+        if field == "section":
+            name = clean_section(v["section"])
+            if not name:
+                return "empty = end of the file · ←/→ picks a section"
+            if name.casefold() in (n.casefold() for n in self.sections):
+                return f"→ under ## {name} · ←/→ other sections"
+            return f"→ new section ## {name} · ←/→ existing ones"
         return "paste with Cmd+V"
 
     def save_form(self):
@@ -1015,16 +1090,17 @@ class Resources(Pane):
         line = "- [ ] " + (f"[{title}]({url})" if title else url)
         if tags:
             line += " " + " ".join(tags)
+        section = clean_section(v["section"])
         try:
-            append_resource(line)
+            line_no = add_resource(line, section)
         except OSError as e:
             self.form["error"] = f"couldn't save: {e}"
             return
         self.form = None
         self.mtime = -1
         self.load()
-        self.sel = max(0, self.count() - 1)  # added at the end of the file
-        self.say("added: " + (title or url))
+        self.follow(line_no)
+        self.say("added: " + (title or url) + (f" · under {section}" if section else ""))
 
     # ── drawing ────────────────────────────────────────────────────────
 
@@ -1047,7 +1123,8 @@ class Resources(Pane):
         self.rows = {}
         shown = self.shown()
         if not shown:
-            msg = "All watched · w shows them" if self.groups else "Nothing saved yet · a adds a video"
+            saved = any(items for _, items in self.groups)
+            msg = "All watched · w shows them" if saved else "Nothing saved yet · a adds a video"
             self.put(top + 1, 1, clip(msg, w - 2), "dim")
             return
         # Lay out every row (headings included), then scroll so the selected

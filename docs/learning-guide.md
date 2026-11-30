@@ -67,7 +67,7 @@ The files in the vault are the only shared "database". Obsidian and the two pane
 
 ### Writing a general note (`Tab`, then `a`)
 1. `Tab` calls `Projects.switch()`, which remembers where you were in Projects (`self.places`), changes `self.view` to `"notes"` and swaps the key box (`VIEW_KEYS`).
-2. The list now comes from `scan_notes()`: the `.md` files directly in `Arduino/`, minus `Resources.md`, newest first. Each is a `Note`, which has the same `name`, `mtime` and `preview()` as a `Project`, so the drawing code doesn't need to know which one it's showing.
+2. The list now comes from `scan_notes()`: the `.md` files directly in `Arduino/`, newest first. `Resources.md` is included so it can be opened in Obsidian from here, but `x` on it only shows a message, because deleting it would empty the resources pane. Each is a `Note`, which has the same `name`, `mtime` and `preview()` as a `Project`, so the drawing code doesn't need to know which one it's showing.
 3. `a` opens the form; `note_name()` drops the characters Obsidian refuses in a note's name.
 4. `Projects.save_note()` writes `# <name>` into the new file and opens it in Obsidian, because a new note is meant for writing right away.
 
@@ -90,15 +90,18 @@ The files in the vault are the only shared "database". Obsidian and the two pane
 4. The pane reloads and keeps the same video selected (`follow()`).
 
 ### Adding a video (`a` in resources)
-1. The form asks for Link, Title and Topic.
+1. The form asks for Link, Title, Topic and Section. Section is filled in already with the heading of the selected resource (`Resources.section_of()`), because you usually add something next to what you were just looking at.
 2. `Resources.save_form()` checks that the link starts with `http(s)://`.
 3. If Title is empty, it shows "getting the title…", then `youtube_title()` asks YouTube's oEmbed address through `curl` (4-second limit; an empty title on failure).
-4. It builds `- [ ] [Title](link) #topic` and adds it to the end of the file (`append_resource()`).
+4. While Section is focused, `Resources.form_key()` catches `←`/`→` and swaps in the previous or next heading from `self.sections` (every `##` heading in the file, collected in `load()`). Any other key goes to the shared `Pane.form_key()`, which handles typing. This is *overriding*: a subclass replaces one method and calls the parent's version (`super().form_key(k)`) for everything it doesn't handle itself.
+5. It builds `- [ ] [Title](link) #topic`, and `clean_section()` tidies the section name (so `## Sensors ` becomes `Sensors`).
+6. `add_resource()` re-reads the file and looks for a heading with that name, ignoring capitals (`casefold()`). If it finds one, the section runs until the next heading of the same or a bigger level (`##` ends a `##` section, a `###` inside it doesn't). The new line goes after the section's last non-blank line, so the blank line before the next heading stays. If there's no such heading it adds `## <name>` at the end of the file first. An empty name just means the end of the file.
+7. `add_resource()` returns the new line's number, and `follow()` selects it in the reloaded list.
 
 ## 5. Key decisions
 
 - **The vault is the database.** There's no hidden list of projects: a project *is* a folder, and a resource *is* a checkbox line. Alternative: a JSON file kept by the tab. That would mean two copies of the truth that can disagree, and you couldn't add things from Obsidian or your phone.
-- **Never break hand-written notes.** The resources pane only ever changes one exact line and re-reads the file before each write. Lines it doesn't understand are ignored, never deleted. Alternative: rewrite the whole file from what the pane has in memory. Simpler, but it would erase anything typed in Obsidian since the last read.
+- **Never break hand-written notes.** The resources pane only ever changes or inserts one exact line and re-reads the file before each write. Lines it doesn't understand are ignored, never deleted. Alternative: rewrite the whole file from what the pane has in memory. Simpler, but it would erase anything typed in Obsidian since the last read.
 - **Saving in one step (temp file + rename).** If the program crashed halfway through saving, a direct write could leave half a file. A rename is all-or-nothing. The file's permissions are copied over so Obsidian and iCloud see a normal file.
 - **Folder name = sketch name.** The Arduino IDE demands it, so the tab enforces it when creating projects and explains it when opening one that doesn't follow it.
 - **No uploading from the tab.** Only one program can use the board's USB port at a time. Leaving all board work to the IDE avoids "port busy" errors.
@@ -106,6 +109,8 @@ The files in the vault are the only shared "database". Obsidian and the two pane
 - **Most recently touched first.** There's no status field (you chose to keep it simple), so the list puts what you worked on last at the top. That works as an informal "in progress".
 - **Delete means Trash, not gone.** `x` never erases a note or project: one wrong key shouldn't cost you your notes. Python's `os.remove` deletes for good; the Trash gives you a way back.
 - **Notes as a second view, not a third pane.** General notes share the projects pane and switch with `Tab`. A third pane would squeeze the projects and resources lists, and both views do the same thing anyway: show a list of notes and preview one. `Project` and `Note` share an interface (same attribute names), a simple form of *duck typing*: code works with anything that has the right attributes, whatever its class.
+- **Sections are just headings.** A section has no ID or settings anywhere; it *is* a `##` line in `Resources.md`. Picking one in the form means finding that line, and making one means writing it. Alternative: a fixed list of categories in the script. That would stop you from organising the file your own way in Obsidian, and the two could disagree.
+- **Picking with arrows, typing to create.** The Section field is a normal text field plus `←`/`→`. A separate pop-up menu for choosing would need new drawing and key code, and creating a section would still need typing. One field does both, and the note under it says whether the name is new or existing.
 - **One script with two modes.** `arduino projects` and `arduino resources` share their drawing code (the `Pane` class), so one file keeps them consistent. The calendar uses two files instead, because its panes share little.
 
 ## 6. File map
@@ -132,4 +137,6 @@ The files in the vault are the only shared "database". Obsidian and the two pane
 - **oEmbed:** a standard web address that returns information (like a title) about a link.
 - **Symlink:** a file that points to another file. `install.sh` uses them, so editing this repo changes the live config.
 - **Duck typing:** using objects by what they have (a `name`, a `preview()`), not by what class they are.
+- **Overriding:** a subclass defining a method its parent already has, to change what it does (like `Resources.form_key()`).
+- **casefold():** a Python string method that makes text comparable without caring about capitals (`"Videos".casefold() == "videos".casefold()`).
 - **Regular expression (regex):** a pattern for matching text, like `CHECK` in `bin/arduino`, which recognises `- [ ] …` lines.
