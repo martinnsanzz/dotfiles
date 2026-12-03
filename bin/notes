@@ -1,0 +1,756 @@
+#!/usr/bin/env python3
+"""The notes tab (Option+o, bin/notes-tab): personal writing projects in the
+Personal-Project folder of the Obsidian vault. The writing happens in
+Obsidian; this pane picks what to write and makes new things.
+
+  notes        the pane: projects on the left, the selected one's notes on
+               the right, with a preview of the selected note
+  notes dir    prints the Personal-Project folder (creating it if needed)
+
+Keys (Tab or ←/→ moves between the two lists):
+  j/k ↑↓     move                      Enter/o  open in Obsidian (a project
+                                                opens its main note)
+  n          quick note in Inbox, opened in Obsidian right away
+  a          new project (left) or a new note in the project (right)
+  f          show it in Finder         x/Delete  move it to the Trash (asks y/n)
+  r          re-read                   q         quit
+
+A project is a folder with a main note of the same name; the other .md files
+directly in it are its notes. Inbox is for notes that belong nowhere yet:
+
+  Personal-Project/Trip to Japan/Trip to Japan.md   (main note)
+  Personal-Project/Trip to Japan/Budget.md
+  Personal-Project/Inbox/2026-12-03 14.05.md        (a quick note)
+
+Notes are only ever created here, never changed, so writing in Obsidian at
+the same time is safe. Changes made in Obsidian show up within two seconds.
+
+The vault is ~/Documents/Martin Vault (the VAULT line below). NOTES_VAULT
+overrides it for one run, e.g. to try things on a copy.
+"""
+
+import curses
+import datetime as dt
+import locale
+import os
+import re
+import subprocess
+import sys
+import time
+import unicodedata
+import urllib.parse
+
+VAULT = os.path.expanduser(os.environ.get("NOTES_VAULT", "~/Documents/Martin Vault"))
+ROOT = os.path.join(VAULT, "Personal-Project")
+INBOX = os.path.join(ROOT, "Inbox")
+
+PALETTE = {
+    "dim": (240, curses.COLOR_WHITE),
+    "gray": (245, curses.COLOR_WHITE),
+    "white": (255, curses.COLOR_WHITE),
+    "key": (75, curses.COLOR_BLUE),
+    "purple": (141, curses.COLOR_MAGENTA),  # Obsidian's color, for the titles
+    "yellow": (221, curses.COLOR_YELLOW),
+    "red": (203, curses.COLOR_RED),
+}
+SEL_BG = 237  # background of the selected row in the list you're in
+SEL_DIM = 235  # ...and in the other list
+
+PROJECT_START = """# {title}
+
+Started: {today}
+
+"""
+
+
+# ── files ──────────────────────────────────────────────────────────────
+
+def setup():
+    """Creates Personal-Project/ and its Inbox the first time."""
+    os.makedirs(INBOX, exist_ok=True)
+
+
+def new_note(path, text):
+    """Writes a new note; mode "x" refuses to overwrite one that exists."""
+    with open(path, "x", encoding="utf-8") as f:
+        f.write(text)
+
+
+def open_in_obsidian(path):
+    # The path form finds the vault by itself, whatever it's called.
+    subprocess.Popen(["open", "obsidian://open?path=" + urllib.parse.quote(path, safe="")])
+
+
+def ago(t):
+    days = (dt.date.today() - dt.date.fromtimestamp(t)).days
+    if days <= 0:
+        return "today"
+    if days == 1:
+        return "yesterday"
+    if days < 30:
+        return f"{days}d ago"
+    if days < 365:
+        return f"{days // 30}mo ago"
+    return f"{days // 365}y ago"
+
+
+def note_lines(path):
+    """A note's lines, without the Properties block at the top."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return []
+    if lines and lines[0].strip() == "---":
+        end = next((i for i, l in enumerate(lines[1:], 1) if l.strip() == "---"), 0)
+        lines = lines[end + 1:]
+    return lines
+
+
+def move_to_trash(path):
+    """Moves a file or folder to the Trash, so Finder's Put Back can
+    restore it."""
+    if os.path.exists("/usr/bin/trash"):  # macOS 15 and later
+        subprocess.run(["/usr/bin/trash", path], check=True, capture_output=True)
+        return
+    trash = os.path.expanduser("~/.Trash")
+    base, ext = os.path.splitext(os.path.basename(path))
+    dest, n = os.path.join(trash, base + ext), 1
+    while os.path.exists(dest):
+        n += 1
+        dest = os.path.join(trash, f"{base} {n}{ext}")
+    os.rename(path, dest)
+
+
+def note_name(title):
+    """'Japan: budget' -> 'Japan budget': drops what Obsidian can't have in
+    a note's name (* " \\ / < > : | ? # ^ [ ])."""
+    return " ".join(re.sub(r'[*"\\/<>:|?#^\[\]]', "", title).split()).lstrip(".")
+
+
+def stamp():
+    """The name of an untitled quick note, like '2026-12-03 14.05' (a dot,
+    because Obsidian doesn't allow : in names)."""
+    return dt.datetime.now().strftime("%Y-%m-%d %H.%M")
+
+
+def free_name(folder, base):
+    """base, or 'base 2', 'base 3'… if a note with that name exists."""
+    name, n = base, 1
+    while os.path.exists(os.path.join(folder, name + ".md")):
+        n += 1
+        name = f"{base} {n}"
+    return name
+
+
+# ── projects and notes ─────────────────────────────────────────────────
+
+class Note:
+    def __init__(self, path):
+        self.path = path
+        self.name = os.path.basename(path)[:-3]
+        self.mtime = os.path.getmtime(path)
+
+
+class Project:
+    def __init__(self, path):
+        self.path = path
+        self.name = os.path.basename(path)
+        self.inbox = path == INBOX
+        self.notes = []
+        for e in os.scandir(path):
+            if e.is_file() and e.name.endswith(".md") and not e.name.startswith("."):
+                try:
+                    self.notes.append(Note(e.path))
+                except OSError:
+                    pass
+        # The main note first, then the most recently edited.
+        self.notes.sort(key=lambda n: (n.name != self.name, -n.mtime))
+        self.main = next((n for n in self.notes if n.name == self.name), None)
+        self.mtime = max([os.path.getmtime(path)] + [n.mtime for n in self.notes])
+
+
+def scan_projects():
+    """Inbox first, then every other folder in Personal-Project/, the most
+    recently touched first."""
+    try:
+        entries = [e for e in os.scandir(ROOT) if e.is_dir() and not e.name.startswith(".")]
+    except FileNotFoundError:
+        return []
+    inbox, projects = [], []
+    for e in entries:
+        try:
+            p = Project(e.path)
+        except OSError:
+            continue
+        (inbox if p.inbox else projects).append(p)
+    return inbox + sorted(projects, key=lambda p: -p.mtime)
+
+
+# ── text ───────────────────────────────────────────────────────────────
+
+def width(text):
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
+
+def clip(text, n):
+    """Cuts text to n terminal columns (wide characters count double)."""
+    if n <= 0:
+        return ""
+    if width(text) <= n:
+        return text
+    out, used = "", 0
+    for c in text:
+        cw = 2 if unicodedata.east_asian_width(c) in "WF" else 1
+        if used + cw > n - 1:
+            break
+        out, used = out + c, used + cw
+    return out + "…"
+
+
+# ── the pane ───────────────────────────────────────────────────────────
+
+class Notes:
+    """Two lists side by side (projects, and the selected one's notes), a
+    one-line form and the key box. self.side is the list you're in."""
+    KEYS = {
+        "projects": [("tab", "notes"), ("j/k", "move"), ("enter", "Obsidian"), ("n", "quick note"),
+                     ("a", "new project"), ("f", "Finder"), ("x", "delete"), ("r", "reload")],
+        "notes": [("tab", "projects"), ("j/k", "move"), ("enter", "Obsidian"), ("n", "quick note"),
+                  ("a", "new note"), ("f", "Finder"), ("x", "delete"), ("r", "reload")],
+    }
+    NARROW = 56  # below this width only the list you're in is shown
+
+    def __init__(self, stdscr):
+        self.s = stdscr
+        self.side = "projects"
+        self.sel = {"projects": 0, "notes": 0}
+        self.top = {"projects": 0, "notes": 0}
+        self.projects = []
+        self.form = None  # {"kind": "project"|"note"|"quick", "folder": ..., "v": {...}, ...}
+        self.confirm = None
+        self.message, self.message_until = "", 0
+        self.rows = {}  # (side, screen y) -> index in that list, from the last draw
+        self.split = 0  # x of the line between the lists, from the last draw
+        self.checked = -1
+
+        curses.curs_set(0)
+        curses.use_default_colors()
+        self.rich = curses.COLORS >= 256
+        self.pairs = {}
+        curses.mousemask(curses.ALL_MOUSE_EVENTS)
+        curses.mouseinterval(0)
+        stdscr.timeout(1000)
+
+    # ── data ───────────────────────────────────────────────────────────
+
+    def load(self, now=False):
+        # Folders can change anywhere inside, so rescan every couple of seconds.
+        if not now and self.checked != -1 and time.monotonic() - self.checked < 2:
+            return
+        self.checked = time.monotonic()
+        p, n = self.project(), self.note()
+        try:
+            setup()  # in case Inbox was deleted in Finder
+        except OSError:
+            pass
+        self.projects = scan_projects()
+        self.select(p.name if p else None, n.name if n else None)
+
+    def project(self):
+        i = self.sel["projects"]
+        return self.projects[i] if 0 <= i < len(self.projects) else None
+
+    def note(self):
+        p, i = self.project(), self.sel["notes"]
+        return p.notes[i] if p and 0 <= i < len(p.notes) else None
+
+    def items(self, side):
+        if side == "projects":
+            return self.projects
+        p = self.project()
+        return p.notes if p else []
+
+    def select(self, project, note=None):
+        """Selects by name, so the selection stays put when the lists re-sort."""
+        names = [p.name for p in self.projects]
+        if project in names:
+            self.sel["projects"] = names.index(project)
+        self.sel["projects"] = max(0, min(self.sel["projects"], len(names) - 1))
+        notes = [n.name for n in self.items("notes")]
+        if note in notes:
+            self.sel["notes"] = notes.index(note)
+        elif note is None:
+            self.sel["notes"] = 0
+        self.sel["notes"] = max(0, min(self.sel["notes"], len(notes) - 1))
+
+    def move(self, i):
+        old = self.sel[self.side]
+        self.sel[self.side] = max(0, min(i, len(self.items(self.side)) - 1))
+        if self.side == "projects" and self.sel["projects"] != old:
+            self.sel["notes"] = self.top["notes"] = 0
+
+    def say(self, text, seconds=3):
+        self.message, self.message_until = text, time.monotonic() + seconds
+
+    # ── keys ───────────────────────────────────────────────────────────
+
+    def key(self, k):
+        if self.form:
+            self.form_key(k)
+            return
+        if self.confirm:
+            item, self.confirm = self.confirm, None
+            if k in ("y", "Y"):
+                self.confirmed(item)
+            return
+        cur = self.sel[self.side]
+        if k == curses.KEY_MOUSE:
+            self.mouse()
+        elif k in ("j", curses.KEY_DOWN):
+            self.move(cur + 1)
+        elif k in ("k", curses.KEY_UP):
+            self.move(cur - 1)
+        elif k in ("g", curses.KEY_HOME):
+            self.move(0)
+        elif k in ("G", curses.KEY_END):
+            self.move(len(self.items(self.side)) - 1)
+        elif k in ("\t", curses.KEY_BTAB):
+            self.side = "notes" if self.side == "projects" else "projects"
+        elif k in ("l", curses.KEY_RIGHT):
+            self.side = "notes"
+        elif k in ("h", curses.KEY_LEFT):
+            self.side = "projects"
+        elif k == "r":
+            self.checked = -1
+            self.say("re-read")
+        elif k == "n":
+            self.open_form("quick", INBOX)
+        elif k == "a":
+            p = self.project()
+            if self.side == "projects" or not p:
+                self.open_form("project", ROOT)
+            else:
+                self.open_form("quick" if p.inbox else "note", p.path)
+        elif k in ("\n", "\r", curses.KEY_ENTER, "o"):
+            self.open_selected()
+        elif k == "f":
+            self.finder()
+        elif k in ("x", curses.KEY_DC):
+            self.ask_delete()
+
+    def open_selected(self):
+        p = self.project()
+        if not p:
+            return
+        if self.side == "notes":
+            n = self.note()
+            if not n:
+                self.say(self.empty_text(p))
+                return
+            open_in_obsidian(n.path)
+            self.say(f"opening {n.name} in Obsidian")
+            return
+        if p.inbox:
+            self.side = "notes"
+            if not p.notes:
+                self.say(self.empty_text(p))
+            return
+        path = os.path.join(p.path, p.name + ".md")
+        if not p.main:
+            try:
+                new_note(path, PROJECT_START.format(title=p.name, today=dt.date.today()))
+            except FileExistsError:
+                pass
+            except OSError as e:
+                self.say(f"couldn't make {p.name}.md: {e}", 5)
+                return
+            self.load(now=True)
+        open_in_obsidian(path)
+        self.say(f"opening {p.name} in Obsidian")
+
+    def finder(self):
+        if self.side == "notes":
+            n = self.note()
+            if n:
+                subprocess.Popen(["open", "-R", n.path])  # Finder, with the file selected
+        elif self.project():
+            subprocess.Popen(["open", self.project().path])
+
+    def ask_delete(self):
+        if self.side == "projects":
+            p = self.project()
+            if p and p.inbox:
+                self.say("Inbox holds the quick notes · it can't be deleted", 5)
+            else:
+                self.confirm = p
+        else:
+            self.confirm = self.note()
+
+    def confirm_text(self):
+        it = self.confirm
+        if isinstance(it, Project):
+            k = len(it.notes)
+            return f"move project '{it.name}' and its {k} note{'s' * (k != 1)} to the Trash? y/n"
+        return f"move '{it.name}' to the Trash? y/n"
+
+    def confirmed(self, it):
+        try:
+            move_to_trash(it.path)
+        except (OSError, subprocess.CalledProcessError) as e:
+            self.say(f"couldn't delete it: {e}", 5)
+            return
+        self.load(now=True)
+        self.say(f"moved {it.name} to the Trash (Finder can put it back)")
+
+    def mouse(self):
+        try:
+            _, x, y, _, bstate = curses.getmouse()
+        except curses.error:
+            return
+        if bstate & getattr(curses, "BUTTON4_PRESSED", 0):
+            self.move(self.sel[self.side] - 1)
+        elif bstate & getattr(curses, "BUTTON5_PRESSED", 0x200000):
+            self.move(self.sel[self.side] + 1)
+        elif bstate & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED):
+            side = self.side if not self.split else "projects" if x < self.split else "notes"
+            if (side, y) not in self.rows:
+                return
+            idx = self.rows[(side, y)]
+            again = side == self.side and idx == self.sel[side]
+            self.side = side
+            self.move(idx)
+            if again:  # clicking the selected row opens it
+                self.open_selected()
+
+    # ── form ───────────────────────────────────────────────────────────
+
+    def open_form(self, kind, folder):
+        title = {"project": "New project", "quick": "Quick note",
+                 "note": f"New note in {os.path.basename(folder)}"}[kind]
+        self.form = {"kind": kind, "folder": folder, "title": title,
+                     "v": {"title": ""}, "error": ""}
+
+    def form_note(self):
+        f = self.form
+        name = note_name(f["v"]["title"])
+        if f["kind"] == "project":
+            return f"→ Personal-Project/{name}/{name}.md" if name else "e.g. Trip to Japan"
+        if not name:
+            return f"empty = {stamp()}" if f["kind"] == "quick" else "e.g. Ideas"
+        return f"→ {os.path.basename(f['folder'])}/{name}.md, opened in Obsidian"
+
+    def form_key(self, k):
+        v = self.form["v"]
+        if k == "\x1b":
+            self.form = None
+            return
+        if k in ("\n", "\r", curses.KEY_ENTER):
+            self.save_form()
+            return
+        if k in ("\x7f", "\b", curses.KEY_BACKSPACE):
+            v["title"] = v["title"][:-1]
+        elif k == "\x15":  # Ctrl+U clears the field
+            v["title"] = ""
+        elif isinstance(k, str) and k.isprintable():
+            v["title"] += k
+        self.form["error"] = ""
+
+    def save_form(self):
+        f = self.form
+        name = note_name(f["v"]["title"])
+        if f["kind"] == "project":
+            if not name:
+                f["error"] = "give it a name"
+                return
+            if name.casefold() == "inbox":
+                f["error"] = "Inbox is for quick notes · pick another name"
+                return
+            folder = os.path.join(ROOT, name)
+            if os.path.exists(folder):
+                f["error"] = f"{name} already exists"
+                return
+            path = os.path.join(folder, name + ".md")
+            text = PROJECT_START.format(title=name, today=dt.date.today())
+        else:
+            folder = f["folder"]
+            if not name:
+                if f["kind"] != "quick":
+                    f["error"] = "give it a name"
+                    return
+                name = free_name(folder, stamp())
+            path = os.path.join(folder, name + ".md")
+            if os.path.exists(path):
+                f["error"] = f"{name}.md already exists"
+                return
+            text = f"# {name}\n\n"
+        try:
+            os.makedirs(folder, exist_ok=True)
+            new_note(path, text)
+        except OSError as e:
+            f["error"] = f"couldn't create it: {e}"
+            return
+        self.form = None
+        self.load(now=True)
+        self.select(os.path.basename(folder), name)
+        self.side = "projects" if f["kind"] == "project" else "notes"
+        open_in_obsidian(path)
+        self.say(f"made {name} · opening it in Obsidian")
+
+    # ── drawing ────────────────────────────────────────────────────────
+
+    def pair(self, fg, bg=-1):
+        key = (fg, bg)
+        if key not in self.pairs:
+            n = len(self.pairs) + 1
+            if n >= curses.COLOR_PAIRS:
+                return 0
+            curses.init_pair(n, fg, bg)
+            self.pairs[key] = curses.color_pair(n)
+        return self.pairs[key]
+
+    def color(self, name, bg=-1):
+        rich, basic = PALETTE[name]
+        if bg != -1 and not self.rich:
+            bg = curses.COLOR_BLACK
+        return self.pair(rich if self.rich else basic, bg)
+
+    def put(self, y, x, text, color="gray", bold=False, bg=-1):
+        h, w = self.s.getmaxyx()
+        if not (0 <= y < h and 0 <= x < w) or not text:
+            return
+        attr = self.color(color, bg) | (curses.A_BOLD if bold else 0)
+        try:
+            self.s.addstr(y, x, clip(text, w - x) if width(text) > w - x else text, attr)
+        except curses.error:
+            pass
+
+    def fill(self, y, x, n, bg=SEL_BG):
+        self.put(y, x, " " * max(0, n), "white", bg=bg)
+
+    def draw(self):
+        s = self.s
+        h, w = s.getmaxyx()
+        s.erase()
+        self.rows = {}
+        box_top = self.draw_keys(h, w)
+        status = box_top - 1
+        top, bottom = 2, status - 1  # inclusive
+        if w < self.NARROW:
+            self.split = 0
+            self.draw_side(self.side, 0, w, top, bottom)
+        else:
+            lw = max(22, min(40, w * 35 // 100))
+            self.split = lw
+            self.draw_side("projects", 0, lw, top, bottom)
+            self.draw_side("notes", lw + 1, w - lw - 1, top, bottom)
+            for y in range(0, bottom + 1):
+                self.put(y, lw, "┼" if y == 1 else "│", "dim")
+        self.draw_status(status, w)
+        if self.form:
+            self.draw_form(h, w)
+        s.refresh()
+
+    def draw_side(self, side, x, cw, top, bottom):
+        """One list in the columns x..x+cw-1, with its title on top."""
+        focused = side == self.side and not self.form
+        p = self.project()
+        if side == "projects":
+            k = len(self.projects) - 1  # Inbox isn't a project
+            title, right = "Projects", str(k) if k > 0 else ""
+        else:
+            k = len(p.notes) if p else 0
+            title, right = (p.name if p else ""), f"{k} note{'s' * (k != 1)}" if k else ""
+        self.put(0, x + 1, clip(title, cw - width(right) - 3), "purple" if focused else "gray",
+                 bold=True)
+        self.put(0, x + cw - width(right) - 1, right, "dim")
+        self.put(1, x, "─" * cw, "dim")
+        items = self.items(side)
+        if side == "projects":
+            self.draw_list(side, items, x, cw, top, bottom - top + 1)
+            if len(items) == 1:
+                self.put(top + 2, x + 1, clip("No projects yet · a makes one", cw - 2), "dim")
+            return
+        if not items:
+            if p:
+                self.put(top + 1, x + 1, clip(self.empty_text(p), cw - 2), "dim")
+            return
+        # The list gets up to half the room; the selected note fills the rest.
+        space = bottom - top + 1
+        list_h = max(1, min(len(items), space // 2 if space >= 8 else space))
+        self.draw_list(side, items, x, cw, top, list_h)
+        self.draw_preview(x, cw, top + list_h + 1, bottom)
+
+    def empty_text(self, p):
+        if p.inbox:
+            return "Inbox is empty · n makes a quick note"
+        return "No notes yet · a makes one"
+
+    def draw_list(self, side, items, x, cw, top, n_rows):
+        focused = side == self.side and not self.form
+        sel = self.sel[side]
+        self.top[side] = min(self.top[side], sel)
+        self.top[side] = max(self.top[side], sel - n_rows + 1, 0)
+        start = self.top[side]
+        for row, idx in enumerate(range(start, min(len(items), start + n_rows))):
+            it, y = items[idx], top + row
+            self.rows[(side, y)] = idx
+            bg = (SEL_BG if focused else SEL_DIM) if idx == sel else -1
+            if idx == sel:
+                self.fill(y, x, cw, bg)
+            if side == "projects" and it.inbox:
+                mark, mark_color, right = "»", "yellow", str(len(it.notes)) if it.notes else ""
+            elif side == "projects":
+                mark, mark_color, right = "▪", "purple", ago(it.mtime)
+            else:
+                mark, mark_color = ("●", "purple") if it is self.project().main else ("≡", "gray")
+                right = ago(it.mtime)
+            self.put(y, x + 1, mark, mark_color, bg=bg)
+            self.put(y, x + 3, clip(it.name, cw - width(right) - 5), "white",
+                     bold=idx == sel and focused, bg=bg)
+            self.put(y, x + cw - width(right) - 1, right, "dim", bg=bg)
+        if start > 0:
+            self.put(top, x + cw - 1, "↑", "dim")
+        if start + n_rows < len(items):
+            self.put(top + n_rows - 1, x + cw - 1, "↓", "dim")
+
+    def draw_preview(self, x, cw, top, bottom):
+        n = self.note()
+        if not n or top > bottom:
+            return
+        self.put(top - 1, x, "─" * cw, "dim")
+        self.put(top - 1, x + 2, clip(f" {n.name}.md ", cw - 4), "gray")
+        lines = note_lines(n.path)
+        if not any(l.strip() and l.lstrip("# ").strip() != n.name for l in lines):
+            lines = lines + ["", "(empty · enter opens it in Obsidian)"]
+        y, prev = top, ""
+        for line in lines:
+            if y > bottom:
+                break
+            if not line.strip() and (y == top or not prev.strip()):
+                prev = line
+                continue  # no leading or doubled blank lines
+            prev = line
+            if line.lstrip().startswith("#"):
+                self.put(y, x + 1, clip(line.lstrip("# ").strip(), cw - 2), "key", bold=True)
+            else:
+                self.put(y, x + 1, clip(line.replace("\t", "  "), cw - 2), "gray")
+            y += 1
+
+    def draw_keys(self, h, w):
+        """The key box at the bottom; returns its top row."""
+        cells = self.KEYS[self.side]
+        cell_w = [width(k) + width(d) + 1 for k, d in cells]
+        for cols in range(len(cells), 0, -1):  # as many columns as fit
+            col_w = [max(cell_w[c::cols]) + 2 for c in range(cols)]
+            if sum(col_w) - 2 <= w - 4 or cols == 1:
+                break
+        col_x = [2 + sum(col_w[:c]) for c in range(cols)]
+        rows = -(-len(cells) // cols)
+        bh = rows + 2
+        if h - bh < 6:  # too short: keep the lists readable instead
+            return h
+        top = h - bh
+        self.put(top, 0, "╭" + "─" * (w - 2) + "╮", "dim")
+        self.put(top, 2, " keys ", "gray")
+        for r in range(rows):
+            y = top + 1 + r
+            self.put(y, 0, "│", "dim")
+            self.put(y, w - 1, "│", "dim")
+            for c in range(cols):
+                i = r * cols + c
+                if i >= len(cells):
+                    break
+                k, d = cells[i]
+                self.put(y, col_x[c], k, "key", bold=True)
+                self.put(y, col_x[c] + width(k) + 1, d, "gray")
+        self.put(h - 1, 0, "╰" + "─" * (w - 2) + "╯", "dim")
+        return top
+
+    def draw_status(self, y, w):
+        if self.confirm:
+            self.put(y, 1, clip(self.confirm_text(), w - 2), "red", bold=True)
+        elif self.message and time.monotonic() < self.message_until:
+            self.put(y, 1, clip(self.message, w - 2), "yellow")
+
+    def draw_form(self, h, w):
+        f = self.form
+        bw = min(64, w - 2)
+        bh = 7
+        top, left = max(0, (h - bh) // 2), max(0, (w - bw) // 2)
+        self.put(top, left, "╭" + "─" * (bw - 2) + "╮", "key")
+        for y in range(top + 1, top + bh - 1):
+            self.put(y, left, "│", "key")
+            self.put(y, left + 1, " " * (bw - 2), "white")
+            self.put(y, left + bw - 1, "│", "key")
+        self.put(top + bh - 1, left, "╰" + "─" * (bw - 2) + "╯", "key")
+        self.put(top, left + 2, f" {f['title']} ", "white", bold=True)
+        vx, vw = left + 8, bw - 10
+        self.put(top + 2, left + 2, "Name", "key", bold=True)
+        self.fill(top + 2, vx, vw)
+        value = f["v"]["title"]
+        shown = value[-(vw - 2):] if width(value) > vw - 2 else value
+        self.put(top + 2, vx, shown + "▏", "white", bold=True, bg=SEL_BG)
+        note, color = (f["error"], "red") if f["error"] else (self.form_note(), "dim")
+        self.put(top + bh - 3, left + 2, clip(note, bw - 4), color, bold=color == "red")
+        self.put(top + bh - 2, left + 2, clip("enter save · esc cancel", bw - 4), "dim")
+
+
+# ── main ───────────────────────────────────────────────────────────────
+
+def read_key(stdscr):
+    """Next key: a str for characters (UTF-8 decoded), an int for curses keys.
+    Raises curses.error when nothing was pressed (this curses has no get_wch)."""
+    ch = stdscr.getch()
+    if ch == -1:
+        raise curses.error("no input")
+    if ch >= 256:
+        return ch
+    if ch < 0x80:
+        return chr(ch)
+    need = 1 if ch >> 5 == 0b110 else 2 if ch >> 4 == 0b1110 else 3 if ch >> 3 == 0b11110 else 0
+    raw = bytes([ch])
+    for _ in range(need):
+        nxt = stdscr.getch()
+        if not 0x80 <= nxt < 0xC0:
+            break
+        raw += bytes([nxt])
+    return raw.decode("utf-8", "replace")
+
+
+def run(stdscr):
+    app = Notes(stdscr)
+    while True:
+        app.load()
+        app.draw()
+        try:
+            k = read_key(stdscr)
+        except curses.error:
+            continue
+        except KeyboardInterrupt:
+            return
+        if k == curses.KEY_RESIZE:
+            continue
+        if k == "q" and not app.form and not app.confirm:
+            return
+        app.key(k)
+
+
+if __name__ == "__main__":
+    mode = sys.argv[1] if len(sys.argv) > 1 else ""
+    if mode not in ("", "dir"):
+        print("usage: notes [dir]", file=sys.stderr)
+        sys.exit(1)
+    if not os.path.isdir(VAULT):
+        print(f"No vault at {VAULT} (change VAULT in bin/notes)", file=sys.stderr)
+        sys.exit(1)
+    setup()
+    if mode == "dir":
+        print(ROOT)
+        sys.exit()
+    locale.setlocale(locale.LC_ALL, "")
+    os.environ.setdefault("ESCDELAY", "25")
+    try:
+        curses.wrapper(run)
+    except KeyboardInterrupt:
+        pass

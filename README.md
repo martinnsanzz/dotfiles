@@ -74,6 +74,21 @@ Two shortcuts open a project picker (`~` and the folders in `~/Projects`). `Opti
 - **projects** (`bin/arduino projects`): every project folder, the most recently touched first, with a preview of the selected one's note. `Enter` opens its sketch in the Arduino IDE, `n` its note in Obsidian, and `a` makes a new project (folder, note and sketch). `Tab` switches the pane to **notes**: your general notes in `Arduino/`, like `Electronics.md`, plus `Resources.md` itself. See [Arduino tab](#arduino-tab).
 - **resources** (`bin/arduino resources`): the videos and links in `Resources.md`. `Enter` opens one in the browser, `Space` ticks it as watched, `a` adds one under the `##` section you pick (leave the title empty and it's taken from YouTube).
 
+`Option+o` opens the **notes** tab, for writing anything that isn't Arduino. It reads the `Personal-Project` folder of the Obsidian vault, and the writing itself happens in Obsidian:
+
+```
+ 4 notes
+┌───────────────────┬───────────────────────────┐
+│ Projects        2 │ Trip to Japan     2 notes │
+│ » Inbox         1 │ ● Trip to Japan     today │
+│ ▪ Trip to Japan   │ ≡ Budget        yesterday │
+│ ▪ Novel ideas     │ ─ Trip to Japan.md ────── │
+│                   │ Started: 2026-12-03 …     │
+└───────────────────┴───────────────────────────┘
+```
+
+Pick a project on the left and `Enter` opens its main note in Obsidian, or `Tab` over to its other notes. `a` makes a new project, and `n` (from anywhere) writes a quick note into **Inbox** for things that don't have a project yet. See [Notes tab](#notes-tab).
+
 `Option+e` opens a **file tree** (yazi) in a popup over any tab, in the folder of the pane you're in. Hovering a file previews it; Enter opens it in vim in the popup, and quitting vim (or `q` in the tree) closes the popup. To point Claude at a file, type `@` and its name in the claude pane.
 
 ## Install
@@ -98,7 +113,7 @@ Then open Ghostty (`open -a Ghostty`). `./install.sh links` only re-creates the 
 | [Claude Code](https://claude.com/claude-code) | AI coding assistant. | The left pane of each claude tab. |
 | [btop](https://github.com/aristocratos/btop) | A live system monitor. | Not on the home tab any more; run `btop` for the full view (plain gray/blue theme). |
 | [fzf](https://github.com/junegunn/fzf) | A fuzzy finder. | The project picker behind `Option+c` and `Option+d`. |
-| [Obsidian](https://obsidian.md) | A notes app for folders of Markdown files (a "vault"). | Where the Arduino notes are written; the arduino tab reads and writes the same files. |
+| [Obsidian](https://obsidian.md) | A notes app for folders of Markdown files (a "vault"). | Where the Arduino notes and the writing projects are written; the arduino and notes tabs read and write the same files. |
 | [Arduino IDE](https://www.arduino.cc/en/software) | The official app for writing and uploading Arduino code. | `Enter` in the arduino tab opens a project's sketch in it. It also compiles, uploads and shows the serial monitor. |
 | `raise-windows` | A small Swift program running in the background. | Brings windows opened from a terminal (pygame, tkinter, `make run`, F5 in VS Code) in front of Ghostty. See [Windows from the terminal](#windows-from-the-terminal). |
 | EventKit (`calhelper`) | Apple's calendar framework. | `calendar/calhelper.swift`, compiled by `install.sh`, is the calendar tab's link to the Mac's Calendar and through it iCloud and the iPhone. |
@@ -116,9 +131,10 @@ Then open Ghostty (`open -a Ghostty`). `./install.sh links` only re-creates the 
 7. `bin/calendar` and `bin/calendar-today` (Python curses) get events from `calhelper`, a small Swift program using EventKit that prints JSON (`calhelper list 2026-11-01 2026-11-30`, `add`, `update`, `delete`). They re-read every 30 seconds, and the today pane also reloads the moment the calendar changes something (it watches `~/.cache/dotfiles-calendar.stamp`).
 8. `bin/todo` (Python curses) keeps the to-do list in `~/.local/share/todo.txt`. It checks the file every second, so edits made by hand show up right away, and on the first check after midnight it deletes the to-dos done before today.
 9. `bin/arduino-tab` builds the arduino tab (or goes to it if it's open) and starts `bin/arduino projects` and `bin/arduino resources` in it (Python curses, like `todo`). They read `~/Documents/Martin Vault/Arduino` (the `VAULT` line in `bin/arduino`) and open things with macOS's `open`: `open -a "Arduino IDE"` for sketches, `obsidian://open?path=…` links for notes, the browser for videos.
-10. `bin/flash` shows a short message in a centered tmux popup. `Ctrl+b r` uses it to confirm the tmux config reloaded. Ghostty's `Cmd+Shift+R` reloads Ghostty and then types a private key code that tmux binds (`User0`) to the same popup.
-11. `raise-windows/raise-windows.swift` is compiled by `install.sh` to `~/.local/bin/raise-windows`, and a LaunchAgent (`~/Library/LaunchAgents/com.dotfiles.raise-windows.plist`, written by `install.sh`) starts it at login and restarts it if it stops.
-12. `install.sh` symlinks each file in this repo to the place the app reads it from. Editing a file here changes the live config.
+10. `bin/notes-tab` builds the notes tab (or goes to it) and starts `bin/notes` in its one pane, which draws both lists itself. It reads `~/Documents/Martin Vault/Personal-Project` (the `VAULT` line in `bin/notes`) and opens notes with the same `obsidian://open?path=…` links.
+11. `bin/flash` shows a short message in a centered tmux popup. `Ctrl+b r` uses it to confirm the tmux config reloaded. Ghostty's `Cmd+Shift+R` reloads Ghostty and then types a private key code that tmux binds (`User0`) to the same popup.
+12. `raise-windows/raise-windows.swift` is compiled by `install.sh` to `~/.local/bin/raise-windows`, and a LaunchAgent (`~/Library/LaunchAgents/com.dotfiles.raise-windows.plist`, written by `install.sh`) starts it at login and restarts it if it stops.
+13. `install.sh` symlinks each file in this repo to the place the app reads it from. Editing a file here changes the live config.
 
 | Repo file | Linked to |
 |---|---|
@@ -296,6 +312,40 @@ The note under the form tells you which of these will happen before you press `E
 
 Every change re-reads the file first and touches only that one line, so it never overwrites what you just typed in Obsidian. If the line changed in the meantime, it says so and does nothing.
 
+## Notes tab
+
+`Option+o` opens it (or goes to it). It's a normal tab: `Option+x` closes it, and `q` quits the pane (type `notes` to start it again). It only lists and creates notes; you write them in Obsidian.
+
+Everything lives in the vault's `Personal-Project` folder. The tab creates it and `Inbox/` the first time:
+
+```
+Martin Vault/
+└── Personal-Project/
+    ├── Inbox/                    quick notes (n), always at the top
+    │   └── 2026-12-03 14.05.md
+    └── Trip to Japan/            one folder per project
+        ├── Trip to Japan.md      its main note (●), opened by Enter
+        └── Budget.md             any other notes (≡)
+```
+
+A project is just a folder, so folders you make in Obsidian or Finder show up too (within 2 seconds). Projects are sorted by the last time anything in them changed. Only `.md` files directly in a project's folder are listed; notes in subfolders, or loose notes directly in `Personal-Project/`, aren't shown (put those in `Inbox/`).
+
+The left list is **Projects**, the right one the selected project's **notes**, with the selected note previewed under them. `Tab` (or `←`/`→`) moves between the two; the title of the list you're in is purple. In a narrow window only that list is shown.
+
+| Keys | Action |
+|---|---|
+| `j`/`k` or arrows | Move |
+| `Tab`, `←`/`→` | Switch between Projects and the notes |
+| `Enter` / `o` | In Projects: open the main note in Obsidian (making it if the folder has none); on Inbox it moves to the notes instead. In the notes: open that note |
+| `n` | Quick note in `Inbox/`, opened in Obsidian right away. Leave the name empty and it's named after the date and time, like `2026-12-03 14.05` |
+| `a` | In Projects: new project (folder + main note with a "Started:" date). In the notes: a new note in that project |
+| `f` | Show the folder (or the note) in Finder |
+| `x` / `Delete` | Move the note, or a whole project folder, to the Trash (asks `y`/`n`); Finder's Put Back restores it. Inbox can't be deleted |
+| `r` | Re-read (it also rescans by itself every 2 seconds) |
+| click | Select; clicking the selected row again opens it |
+
+Names can have spaces; the characters Obsidian doesn't allow (`* " \ / < > : | ? # ^ [ ]`) are dropped, so "Novel: ideas?" becomes `Novel ideas`. A project can't be called Inbox. The tab never edits a note after making it, so it's safe to keep writing in Obsidian while it's open.
+
 ## Windows from the terminal
 
 On its own, macOS opens a window from a program you start in the terminal (a pygame game with `make run`, `python3 file.py`, F5 in VS Code) *behind* Ghostty. Only the app you're using is allowed to hand focus to another app, and Ghostty never does, so the new window's request to come forward is refused.
@@ -356,6 +406,7 @@ The same list opens with `Option+?` (in `tmux/keys.txt`). Option is the ⌥ key.
 | `Option+c` | New claude tab (pick a project) |
 | `Option+d` | Open a project in VS Code (pick one) |
 | `Option+a` | Arduino tab (projects and resources) |
+| `Option+o` | Notes tab (writing projects for Obsidian) |
 | `Option+e` | File tree popup (yazi) in the current pane's folder |
 | `Option+t` | New shell tab |
 | `Option+r` | Rename tab |

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Opens the notes tab (Option+o), or goes to it if it's already open:
+#
+#   notes
+#   ┌──────────────┬─────────────────────────┐
+#   │ projects     │ the project's notes     │
+#   │ (Inbox       │ ─────────────────────── │
+#   │  first)      │ preview of the selected │
+#   └──────────────┴─────────────────────────┘
+#
+# One pane: bin/notes draws both lists. It reads the Personal-Project folder
+# of the Obsidian vault. Like arduino it's a normal tab: Option+x closes it.
+
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
+
+existing=$(tmux list-windows -F '#{window_id} #{window_name}' | awk '$2 == "notes" { print $1; exit }')
+if [ -n "$existing" ]; then
+	tmux select-window -t "$existing"
+	exit
+fi
+
+if ! dir=$(notes dir 2>&1); then
+	tmux display-message "notes: $dir"
+	exit 1
+fi
+
+pane=$(tmux new-window -n notes -c "$dir" -P -F '#{pane_id}')
+# send-keys (instead of running it as the pane command) means quitting with q
+# drops back to a shell; type notes to restart.
+tmux send-keys -t "$pane" 'notes' Enter

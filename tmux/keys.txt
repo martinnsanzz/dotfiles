@@ -5,6 +5,7 @@
    Option+c           new claude tab (pick a project)
    Option+d           open a project in VS Code (pick one)
    Option+a           arduino tab (projects, resources)
+   Option+o           notes tab (writing projects, Obsidian)
    Option+e           file tree popup (yazi), current folder
                       enter open, → into folder, ← back
    Option+t           new shell tab
@@ -54,6 +55,13 @@
    resources: enter   open the video / link
    space  a  x        watched, add, delete
    w  n               hide watched, Resources.md in Obsidian
+
+ NOTES (Option+o)
+   tab  ←/→           projects ⇄ the project's notes
+   enter              open in Obsidian (a project: its main note)
+   n                  quick note in Inbox (empty name = date)
+   a                  new project / new note in the project
+   f  x               Finder, move to the Trash (asks y/n)
 
  HOME TAB APPS / SERVICES (procs pane focused)
    j/k  tab           move, switch apps ⇄ services

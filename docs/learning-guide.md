@@ -1,6 +1,6 @@
 # Learning guide
 
-How this workspace works and why it was built this way. The README says *what* each thing does and which keys to press; this guide explains *how* and *why*. So far it covers the overall setup and the arduino tab in detail. Other parts get their own sections as they change.
+How this workspace works and why it was built this way. The README says *what* each thing does and which keys to press; this guide explains *how* and *why*. So far it covers the overall setup, the arduino tab and the notes tab in detail. Other parts get their own sections as they change.
 
 ## 1. Big picture
 
@@ -8,17 +8,19 @@ When you open Ghostty, it doesn't start a normal shell. It runs `bin/workspace`,
 
 The arduino tab is one of those tabs. It shows your Arduino projects and learning videos. It doesn't keep its own database: it reads and writes the same Markdown files that Obsidian shows. The terminal tab and Obsidian are two windows onto one folder.
 
+The notes tab (`Option+o`) works the same way for everything else you write. It lists the folders in the vault's `Personal-Project/` folder as projects and lets you open, create or delete notes. The writing itself always happens in Obsidian: the tab is a quick way to get to the right note.
+
 ## 2. Tech used
 
 | Tech | What it is | What it does here | Why this one | Alternatives, and why not |
 |---|---|---|---|---|
-| **tmux** | A program that splits one terminal window into tabs ("windows") and panes. | Builds the arduino tab's three panes (`bin/arduino-tab`). | Already the base of the whole workspace. | Ghostty's own splits can't be scripted the same way. |
-| **Python + curses** | Python's built-in library for drawing text interfaces in a terminal. | Draws the projects and resources lists, the forms and the key box (`bin/arduino`). | Comes with macOS (no installs), and `todo` and `calendar` already use it, so everything looks and behaves the same. | Textual or Rich (prettier, but need `pip install`); Go or Rust (faster, but a build step and a new language). |
-| **Obsidian** | A notes app that shows a folder of Markdown files (a "vault") with links, previews and plugins. | Where you write project notes and `Resources.md`. | Notes stay plain files you own; any program can read them. | Notion (online database, which a script can't simply read); plain files without Obsidian (no nice editor). |
+| **tmux** | A program that splits one terminal window into tabs ("windows") and panes. | Builds the arduino tab's three panes (`bin/arduino-tab`) and the notes tab's one pane (`bin/notes-tab`). | Already the base of the whole workspace. | Ghostty's own splits can't be scripted the same way. |
+| **Python + curses** | Python's built-in library for drawing text interfaces in a terminal. | Draws the projects and resources lists, the forms and the key box (`bin/arduino`), and the notes tab's two lists (`bin/notes`). | Comes with macOS (no installs), and `todo` and `calendar` already use it, so everything looks and behaves the same. | Textual or Rich (prettier, but need `pip install`); Go or Rust (faster, but a build step and a new language). |
+| **Obsidian** | A notes app that shows a folder of Markdown files (a "vault") with links, previews and plugins. | Where you write project notes, `Resources.md`, and everything in `Personal-Project/`. | Notes stay plain files you own; any program can read them. | Notion (online database, which a script can't simply read); plain files without Obsidian (no nice editor). |
 | **Markdown** | A plain-text format where `# ` makes a heading and `- [ ] ` a checkbox. | The format of every note and of the resources list. | Readable as text by the script, and pretty in Obsidian. | JSON or CSV (easy for programs but unpleasant to write notes in). |
 | **Arduino IDE** | The official app for writing code for Arduino boards, compiling it, uploading it and watching what the board prints. | Opened on a project's `.ino` file with `Enter`. | Every beginner tutorial uses it, and uploading is one button. | `arduino-cli` in the terminal (more setup, and it would fight the IDE over the USB port). |
 | **macOS `open`** | A command that opens a file, folder or link the way double-clicking would. | Opens sketches in the IDE (`open -a "Arduino IDE"`), notes in Obsidian, videos in the browser, folders in Finder. | One command for every kind of "open". | Calling each app's own command line (most don't have one). |
-| **`obsidian://` links** | Links that Obsidian registers with macOS, like `obsidian://open?path=/full/path/note.md`. | `n` opens a note in Obsidian. | The `path=` form finds the right vault by itself, so the vault's name never has to be in the code. | `vault=…&file=…` (needs the vault's name, which breaks if you rename it). |
+| **`obsidian://` links** | Links that Obsidian registers with macOS, like `obsidian://open?path=/full/path/note.md`. | `n` opens a note in Obsidian from the arduino tab; `Enter` does it from the notes tab. | The `path=` form finds the right vault by itself, so the vault's name never has to be in the code. | `vault=…&file=…` (needs the vault's name, which breaks if you rename it). |
 | **YouTube oEmbed** | A free public web address that returns a video's title as JSON when you give it the video's link. | Fills in the title when you add a video and leave Title empty. | No API key or account needed. | The YouTube Data API (needs a Google key); scraping the page (fragile). |
 | **curl** | macOS's built-in command for downloading from the web. | Fetches the oEmbed JSON. | It trusts the Mac's certificates. The Python from python.org often has none installed, so Python's own `urllib` failed with `CERTIFICATE_VERIFY_FAILED` on this Mac. | `urllib` (the failure above); the `requests` library (needs installing). |
 
@@ -48,11 +50,28 @@ arduino projects    arduino resources          (bin/arduino)
  Arduino board
 ```
 
+The notes tab is simpler, since it has a single pane and never edits a note:
+
+```
+   Option+o
+      │
+      ▼
+ bin/notes-tab ──── tmux: new tab, 1 pane
+      │
+      ▼
+  bin/notes  ◄── scan every 2s ──  Martin Vault/Personal-Project/
+      │                                 Inbox/, Trip to Japan/, …
+      │ creates new notes ───────────────►        ▲
+      │                                           │ you write here
+      ▼ open obsidian://open?path=…               │
+   Obsidian ──────────────────────────────────────┘
+```
+
 The files in the vault are the only shared "database". Obsidian and the two panes all read and write them, and each pane notices changes by checking the files again and again (**polling**). The board is only ever touched by the Arduino IDE.
 
 ## 4. Step by step
 
-### Opening the tab (`Option+a`)
+### Opening the arduino tab (`Option+a`)
 1. tmux sees `Option+a` and runs `bin/arduino-tab` (the `bind -n M-a` line in `tmux/tmux.conf`).
 2. The script asks tmux for a tab called `arduino`. If one exists, it switches to it and stops.
 3. Otherwise it runs `arduino dir`. That finds the vault, creates `Arduino/`, `Projects/` and `Resources.md` if they're missing (`setup()`), and prints the folder.
@@ -98,6 +117,27 @@ The files in the vault are the only shared "database". Obsidian and the two pane
 6. `add_resource()` re-reads the file and looks for a heading with that name, ignoring capitals (`casefold()`). If it finds one, the section runs until the next heading of the same or a bigger level (`##` ends a `##` section, a `###` inside it doesn't). The new line goes after the section's last non-blank line, so the blank line before the next heading stays. If there's no such heading it adds `## <name>` at the end of the file first. An empty name just means the end of the file.
 7. `add_resource()` returns the new line's number, and `follow()` selects it in the reloaded list.
 
+### Opening the notes tab (`Option+o`)
+1. tmux runs `bin/notes-tab` (the `bind -n M-o` line in `tmux/tmux.conf`).
+2. Like `arduino-tab`, it switches to an existing tab called `notes` if there is one.
+3. Otherwise `notes dir` creates `Personal-Project/` and `Personal-Project/Inbox/` if needed (`setup()`) and prints the folder.
+4. It creates a tab with one pane in that folder and types `notes` into it.
+5. `run()` in `bin/notes` loops forever: `Notes.load()` rescans the folder if 2 seconds have passed, `Notes.draw()` paints the screen, and `read_key()` waits up to a second for a key.
+
+### Picking a project and opening a note
+1. `scan_projects()` makes a `Project` for each folder. Each `Project` lists its `.md` files as `Note`s, puts the main note (same name as the folder) first, and remembers the newest change time (`mtime`).
+2. Inbox is put first; the other projects are sorted newest first.
+3. `j`/`k` call `Notes.move()`. Moving in the projects list resets the notes list to its first row, because it now shows a different project.
+4. `Tab` or `→` changes `self.side` to `"notes"`. `self.side` decides which list the keys act on, which one gets the bright highlight and which keys the key box shows (`KEYS[self.side]`).
+5. `Enter` calls `Notes.open_selected()`, which runs `open_in_obsidian()` on the note (or, in the projects list, on the project's main note, creating it first if the folder has none).
+
+### Writing a quick note (`n`)
+1. `n` calls `Notes.open_form("quick", INBOX)`; the form remembers *what* it's making (`kind`) and *where* (`folder`).
+2. While you type, `Notes.form_note()` shows the file name you'll get. `note_name()` drops the characters Obsidian refuses.
+3. `Enter` calls `Notes.save_form()`. An empty name becomes the date and time from `stamp()`, and `free_name()` adds ` 2`, ` 3`… if two quick notes land in the same minute.
+4. `new_note()` creates the file in mode `"x"` ("exclusive create"): Python refuses if the file already exists, so a note can never be overwritten, even if one appeared between the check and the write.
+5. It rescans, selects the new note (`Notes.select()`, which finds things by name) and opens it in Obsidian.
+
 ## 5. Key decisions
 
 - **The vault is the database.** There's no hidden list of projects: a project *is* a folder, and a resource *is* a checkbox line. Alternative: a JSON file kept by the tab. That would mean two copies of the truth that can disagree, and you couldn't add things from Obsidian or your phone.
@@ -111,6 +151,10 @@ The files in the vault are the only shared "database". Obsidian and the two pane
 - **Notes as a second view, not a third pane.** General notes share the projects pane and switch with `Tab`. A third pane would squeeze the projects and resources lists, and both views do the same thing anyway: show a list of notes and preview one. `Project` and `Note` share an interface (same attribute names), a simple form of *duck typing*: code works with anything that has the right attributes, whatever its class.
 - **Sections are just headings.** A section has no ID or settings anywhere; it *is* a `##` line in `Resources.md`. Picking one in the form means finding that line, and making one means writing it. Alternative: a fixed list of categories in the script. That would stop you from organising the file your own way in Obsidian, and the two could disagree.
 - **Picking with arrows, typing to create.** The Section field is a normal text field plus `←`/`→`. A separate pop-up menu for choosing would need new drawing and key code, and creating a section would still need typing. One field does both, and the note under it says whether the name is new or existing.
+- **The notes tab is one pane drawing two lists.** In the arduino tab the two panes don't need to talk to each other. Here the right list depends on what's selected on the left, and separate panes are separate programs, so they'd need a way to send messages (a shared file, for example). One program with two columns keeps that in one variable (`self.sel`).
+- **The notes tab copies helpers instead of sharing them.** `bin/notes` has its own copies of `clip()`, `move_to_trash()`, `note_name()`, the key box and so on from `bin/arduino`. The alternative is a shared module (a Python file that both `import`). That avoids repeating code, but `install.sh` links everything in `bin/` as a command, and a module would need its own place and path setup. Each `bin/` program stays a single file you can read top to bottom, as the others in this repo already are. The cost: a fix to one copy has to be made in the other too.
+- **Inbox for notes without a project.** Quick ideas need somewhere to go without first deciding on a project. A fixed `Inbox/` folder, always at the top, means `n` never has to ask where. Loose notes directly in `Personal-Project/` would have worked too, but then a "project" would sometimes be a file and sometimes a folder.
+- **The tab creates notes but never edits them.** Unlike `Resources.md` in the arduino tab, there's nothing to tick or change here. So there's no risk of overwriting what you write in Obsidian, and no need for the re-read-before-write care that the resources pane takes.
 - **One script with two modes.** `arduino projects` and `arduino resources` share their drawing code (the `Pane` class), so one file keeps them consistent. The calendar uses two files instead, because its panes share little.
 
 ## 6. File map
@@ -119,10 +163,13 @@ The files in the vault are the only shared "database". Obsidian and the two pane
 |---|---|
 | `bin/arduino` | Both panes. `Pane` holds shared drawing, forms and keys; `Projects` (with its notes view) and `Resources` are the two panes; the functions above them (`scan_projects`, `scan_notes`, `read_resources`…) read and write the vault. |
 | `bin/arduino-tab` | Builds the tab, or jumps to it. |
-| `tmux/tmux.conf` | Binds `Option+a`. |
-| `tmux/keys.txt` | The `Option+?` cheat sheet, including the arduino keys. |
+| `bin/notes` | The notes tab's pane. `Project` and `Note` read the folders; `Notes` holds the two lists, the form, the keys and the drawing. |
+| `bin/notes-tab` | Builds the notes tab, or jumps to it. |
+| `tmux/tmux.conf` | Binds `Option+a` and `Option+o`. |
+| `tmux/keys.txt` | The `Option+?` cheat sheet, including the arduino and notes keys. |
 | `install.sh` | Installs the Arduino IDE and Obsidian if missing, and links `bin/*` into `~/.local/bin`. |
 | `~/Documents/Martin Vault/Arduino/` | Your data: `Resources.md`, `Projects/<name>/<name>.md` and `.ino`. Not in this repo. |
+| `~/Documents/Martin Vault/Personal-Project/` | Your writing: `Inbox/` and one folder per project. Not in this repo. |
 
 ## 7. Glossary
 
@@ -140,3 +187,6 @@ The files in the vault are the only shared "database". Obsidian and the two pane
 - **Overriding:** a subclass defining a method its parent already has, to change what it does (like `Resources.form_key()`).
 - **casefold():** a Python string method that makes text comparable without caring about capitals (`"Videos".casefold() == "videos".casefold()`).
 - **Regular expression (regex):** a pattern for matching text, like `CHECK` in `bin/arduino`, which recognises `- [ ] …` lines.
+- **Exclusive create (`open(path, "x")`):** opening a file for writing only if it doesn't exist yet; Python raises `FileExistsError` otherwise.
+- **Inbox:** a catch-all place for things you haven't sorted yet (here, `Personal-Project/Inbox/`).
+- **Module:** a Python file other Python files can `import` to reuse its functions.
