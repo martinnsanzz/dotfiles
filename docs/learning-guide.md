@@ -87,8 +87,8 @@ The files in the vault are the only shared "database". Obsidian and the two pane
 ### Writing a general note (`Tab`, then `a`)
 1. `Tab` calls `Projects.switch()`, which remembers where you were in Projects (`self.places`), changes `self.view` to `"notes"` and swaps the key box (`VIEW_KEYS`).
 2. The list now comes from `scan_notes()`: the `.md` files in `Arduino/Concepts/` (the `CONCEPTS` constant), newest first. Keeping them in their own folder stops them mixing with `Resources.md` and `Projects/` in Obsidian's sidebar. `Resources.md` is added to the list so it can be opened in Obsidian from here, but `x` on it only shows a message, because deleting it would empty the resources pane. Each is a `Note`, which has the same `name`, `mtime` and `preview()` as a `Project`, so the drawing code doesn't need to know which one it's showing.
-3. `a` opens the form; `note_name()` drops the characters Obsidian refuses in a note's name.
-4. `Projects.save_note()` writes `# <name>` into `Concepts/<name>.md` and opens it in Obsidian, because a new note is meant for writing right away.
+3. `a` opens the form with two fields, Name and Tags; Tags starts filled with `arduino electronics ` because almost every note there is about both. `note_name()` drops the characters Obsidian refuses in a note's name, and `note_tags()` turns `Arduino, #IDE software` into `['arduino', 'ide', 'software']`: split on spaces or commas, `#` and other characters a tag can't have removed, lowercased, duplicates dropped. With no tag left, the form shows an error instead of saving.
+4. `Projects.save_note()` writes the note's *properties* (`note_properties()`: `title`, `started` with today's date, and `tags`) into `Concepts/<name>.md` and opens it in Obsidian, because a new note is meant for writing right away.
 
 ### Deleting a note or project (`x`)
 1. `x` sets `self.confirm` to the selected note or project; the status line asks "move … to the Trash? y/n" (`Projects.confirm_text()`, which says "notes and code" for a project so you know the whole folder goes).
@@ -189,4 +189,6 @@ The files in the vault are the only shared "database". Obsidian and the two pane
 - **Regular expression (regex):** a pattern for matching text, like `CHECK` in `bin/arduino`, which recognises `- [ ] …` lines.
 - **Exclusive create (`open(path, "x")`):** opening a file for writing only if it doesn't exist yet; Python raises `FileExistsError` otherwise.
 - **Inbox:** a catch-all place for things you haven't sorted yet (here, `Personal-Project/Inbox/`).
+- **Properties (front matter):** the block between two `---` lines at the top of a note, written in YAML, that Obsidian shows as fields (title, date, tags) above the text.
+- **YAML:** a plain-text format for data, like `started: 2026-12-05` or a list of `  - item` lines. Text with symbols such as `&` is put in quotes so YAML reads it as text (`note_properties()` does this with `json.dumps`).
 - **Module:** a Python file other Python files can `import` to reuse its functions.

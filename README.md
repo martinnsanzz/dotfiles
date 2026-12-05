@@ -277,11 +277,24 @@ The same pane's second view (`Tab`), for notes that aren't about one project: wh
 | `j`/`k` or arrows | Move |
 | `Enter` / `o` | Open the note in Obsidian |
 | `f` | Show it in Finder |
-| `a` | New note: type a name and it makes `Arduino/Concepts/<name>.md` and opens it in Obsidian to write |
+| `a` | New note: type a name and tags (`Tab` moves to Tags, which starts as `arduino electronics`; at least one is needed). It makes `Arduino/Concepts/<name>.md` with its properties filled in and opens it in Obsidian to write |
 | `x` / `Delete` | Move the selected note to the Trash (asks `y`/`n`); Finder's Put Back restores it |
 | `Tab` | Back to Projects (each view remembers its selection) |
 
 Notes made in Obsidian show up here too, as long as they're directly in `Arduino/Concepts/` (not in a folder inside it). Names can have spaces; the characters Obsidian doesn't allow in a note's name (`* " \ / < > : | ? # ^ [ ]`) are dropped, so "Ohm's law: basics" becomes `Ohm's law basics.md`.
+
+A new note starts with this Properties block (the tags are what you typed, lowercased, without `#`; commas work too):
+
+```yaml
+---
+title: Arduino IDE
+started: 2026-12-05
+tags:
+  - arduino
+  - electronics
+  - ide
+---
+```
 
 ### Resources
 

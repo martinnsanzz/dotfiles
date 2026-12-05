@@ -268,6 +268,22 @@ def note_name(title):
     return " ".join(re.sub(r'[*"\\/<>:|?#^\[\]]', "", title).split()).lstrip(".")
 
 
+def note_tags(text):
+    """'Arduino, #IDE  software' -> ['arduino', 'ide', 'software']: Obsidian
+    tags are single words (letters, numbers, _ - /), without the #."""
+    tags = [re.sub(r"[^\w/-]", "", t).lower() for t in re.split(r"[\s,]+", text)]
+    return list(dict.fromkeys(t for t in tags if t))
+
+
+def note_properties(title, tags):
+    """The Properties block at the top of a new note in Concepts/."""
+    if not re.fullmatch(r"\w[\w .'()-]*", title):
+        title = json.dumps(title, ensure_ascii=False)  # quoted, so YAML reads it as text
+    lines = ["---", f"title: {title}", f"started: {dt.date.today()}"]
+    lines += ["tags:"] + [f"  - {t}" for t in tags]
+    return "\n".join(lines + ["---", "", ""])
+
+
 def sketch_name(title):
     """'Blink LED' -> 'Blink-LED': the Arduino IDE allows only letters,
     numbers, _ . and -, starting with a letter or number, up to 63."""
@@ -710,7 +726,8 @@ class Projects(Pane):
             if self.view == "projects":
                 self.open_form("New project", ["title"], {"title": "Name"})
             else:
-                self.open_form("New note", ["title"], {"title": "Name"})
+                self.open_form("New note", ["title", "tags"], {"title": "Name", "tags": "Tags"})
+                self.form["v"]["tags"] = "arduino electronics "
             return
         it = self.selected()
         if not it:
@@ -781,6 +798,8 @@ class Projects(Pane):
     def form_note(self):
         title = self.form["v"]["title"]
         if self.view == "notes":
+            if self.form["fields"][self.form["focus"]] == "tags":
+                return "spaces between tags, e.g. arduino electronics ide"
             name = note_name(title)
             return f"→ Concepts/{name}.md, opened in Obsidian" if name else "e.g. Ohm's law"
         name = sketch_name(title)
@@ -818,6 +837,10 @@ class Projects(Pane):
         if not name:
             self.form["error"] = "give it a name"
             return
+        tags = note_tags(self.form["v"]["tags"])
+        if not tags:
+            self.form["error"] = "give it at least one tag"
+            return
         path = os.path.join(CONCEPTS, name + ".md")
         if os.path.exists(path):
             self.form["error"] = f"Concepts/{name}.md already exists"
@@ -825,7 +848,7 @@ class Projects(Pane):
         try:
             os.makedirs(CONCEPTS, exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
-                f.write(f"# {name}\n\n")
+                f.write(note_properties(name, tags))
         except OSError as e:
             self.form["error"] = f"couldn't create it: {e}"
             return
