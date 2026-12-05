@@ -71,7 +71,7 @@ Two shortcuts open a project picker (`~` and the folders in `~/Projects`). `Opti
 └────────────────────────────────────────┘
 ```
 
-- **projects** (`bin/arduino projects`): every project folder, the most recently touched first, with a preview of the selected one's note. `Enter` opens its sketch in the Arduino IDE, `n` its note in Obsidian, and `a` makes a new project (folder, note and sketch). `Tab` switches the pane to **notes**: your general notes in `Arduino/`, like `Electronics.md`, plus `Resources.md` itself. See [Arduino tab](#arduino-tab).
+- **projects** (`bin/arduino projects`): every project folder, the most recently touched first, with a preview of the selected one's note. `Enter` opens its sketch in the Arduino IDE, `n` its note in Obsidian, and `a` makes a new project (folder, note and sketch). `Tab` switches the pane to **notes**: your general notes in `Arduino/Concepts/`, like `Arduino IDE.md`, plus `Resources.md` itself. See [Arduino tab](#arduino-tab).
 - **resources** (`bin/arduino resources`): the videos and links in `Resources.md`. `Enter` opens one in the browser, `Space` ticks it as watched, `a` adds one under the `##` section you pick (leave the title empty and it's taken from YouTube).
 
 `Option+o` opens the **notes** tab, for writing anything that isn't Arduino. It reads the `Personal-Project` folder of the Obsidian vault, and the writing itself happens in Obsidian:
@@ -238,14 +238,15 @@ It stays on this Mac: unlike calendar events, to-dos don't sync to the iPhone.
 
 `Option+a` opens it (or goes to it). It's a normal tab: `Option+x` closes it, and its panes quit with `q` (type `arduino projects` or `arduino resources` to start one again). Writing and uploading code happens in the Arduino IDE, which also has the serial monitor; the tab never touches the board, so the two can't fight over the USB port.
 
-Everything lives in the vault's `Arduino` folder. The tab creates `Arduino/`, `Projects/` and `Resources.md` the first time; any other notes are yours to add:
+Everything lives in the vault's `Arduino` folder. The tab creates `Arduino/`, `Projects/`, `Concepts/` and `Resources.md` the first time; the notes inside are yours to add:
 
 ```
 Martin Vault/
 └── Arduino/
     ├── Resources.md              videos and links (the resources pane)
-    ├── Electronics.md            general notes (the Notes view): anything
-    ├── Ohm's law.md              that isn't one project
+    ├── Concepts/                 general notes (the Notes view): anything
+    │   ├── Arduino IDE.md        that isn't one project
+    │   └── Ohm's law.md
     └── Projects/
         └── Traffic-light/        one folder per project
             ├── Traffic-light.md  its note (more .md files are fine)
@@ -269,18 +270,18 @@ A project's sketch must have the same name as its folder: the Arduino IDE only o
 
 ### Notes
 
-The same pane's second view (`Tab`), for notes that aren't about one project: what you learn about electronics in general, components, formulas. They're the `.md` files directly in `Arduino/`, most recently edited first, with the selected one previewed below. `Resources.md` is listed too, so `Enter` on it opens the whole list in Obsidian; `x` refuses to trash it, since the resources pane depends on it.
+The same pane's second view (`Tab`), for notes that aren't about one project: what you learn about electronics in general, components, formulas. They're the `.md` files in `Arduino/Concepts/`, most recently edited first, with the selected one previewed below. `Resources.md` is listed too, so `Enter` on it opens the whole list in Obsidian; `x` refuses to trash it, since the resources pane depends on it.
 
 | Keys | Action |
 |---|---|
 | `j`/`k` or arrows | Move |
 | `Enter` / `o` | Open the note in Obsidian |
 | `f` | Show it in Finder |
-| `a` | New note: type a name and it makes `Arduino/<name>.md` and opens it in Obsidian to write |
+| `a` | New note: type a name and it makes `Arduino/Concepts/<name>.md` and opens it in Obsidian to write |
 | `x` / `Delete` | Move the selected note to the Trash (asks `y`/`n`); Finder's Put Back restores it |
 | `Tab` | Back to Projects (each view remembers its selection) |
 
-Notes made in Obsidian show up here too, as long as they're directly in `Arduino/`. Names can have spaces; the characters Obsidian doesn't allow in a note's name (`* " \ / < > : | ? # ^ [ ]`) are dropped, so "Ohm's law: basics" becomes `Ohm's law basics.md`.
+Notes made in Obsidian show up here too, as long as they're directly in `Arduino/Concepts/` (not in a folder inside it). Names can have spaces; the characters Obsidian doesn't allow in a note's name (`* " \ / < > : | ? # ^ [ ]`) are dropped, so "Ohm's law: basics" becomes `Ohm's law basics.md`.
 
 ### Resources
 

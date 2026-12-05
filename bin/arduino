@@ -4,8 +4,8 @@ Arduino folder of the Obsidian vault:
 
   arduino projects    one row per folder in Arduino/Projects/, most recently
                       touched first, with a preview of its note; Tab shows
-                      the notes in Arduino/ instead (Electronics.md…,
-                      Resources.md too)
+                      the notes in Arduino/Concepts/ instead (and
+                      Resources.md)
   arduino resources   the checkbox lines of Arduino/Resources.md
   arduino dir         prints the Arduino folder (creating it if needed)
 
@@ -61,6 +61,7 @@ import urllib.parse
 VAULT = os.path.expanduser(os.environ.get("ARDUINO_VAULT", "~/Documents/Martin Vault"))
 ROOT = os.path.join(VAULT, "Arduino")
 PROJECTS = os.path.join(ROOT, "Projects")
+CONCEPTS = os.path.join(ROOT, "Concepts")  # the general notes
 RESOURCES = os.path.join(ROOT, "Resources.md")
 
 PALETTE = {
@@ -121,8 +122,9 @@ void loop() {
 # ── files ──────────────────────────────────────────────────────────────
 
 def setup():
-    """Creates Arduino/Projects/ and Resources.md the first time."""
+    """Creates Arduino/Projects/, Concepts/ and Resources.md the first time."""
     os.makedirs(PROJECTS, exist_ok=True)
+    os.makedirs(CONCEPTS, exist_ok=True)
     if not os.path.exists(RESOURCES):
         with open(RESOURCES, "w", encoding="utf-8") as f:
             f.write(RESOURCES_START)
@@ -219,7 +221,7 @@ def scan_projects():
 
 
 class Note:
-    """A general note in Arduino/, like Electronics.md (or Resources.md)."""
+    """A general note in Arduino/Concepts/, like Ohm's law.md (or Resources.md)."""
     def __init__(self, path):
         self.path = self.note = path
         self.name = os.path.basename(path)[:-3]
@@ -230,15 +232,16 @@ class Note:
 
 
 def scan_notes():
+    """The notes in Concepts/, plus Resources.md so it can be opened from here."""
     try:
-        entries = [e for e in os.scandir(ROOT) if e.is_file() and e.name.endswith(".md")
-                   and not e.name.startswith(".")]
+        paths = [e.path for e in os.scandir(CONCEPTS) if e.is_file() and e.name.endswith(".md")
+                 and not e.name.startswith(".")]
     except FileNotFoundError:
-        return []
+        paths = []
     notes = []
-    for e in entries:
+    for path in paths + [RESOURCES]:
         try:
-            notes.append(Note(e.path))
+            notes.append(Note(path))
         except OSError:
             pass
     return sorted(notes, key=lambda n: -n.mtime)
@@ -647,7 +650,7 @@ class Pane:
 
 class Projects(Pane):
     """The left pane, with two views switched by Tab: the projects, and the
-    general notes in Arduino/ (Resources.md among them)."""
+    general notes in Arduino/Concepts/ (and Resources.md)."""
     VIEWS = ("projects", "notes")
     VIEW_KEYS = {
         "projects": [("tab", "notes"), ("j/k", "move"), ("enter", "Arduino IDE"), ("n", "note"),
@@ -779,7 +782,7 @@ class Projects(Pane):
         title = self.form["v"]["title"]
         if self.view == "notes":
             name = note_name(title)
-            return f"→ Arduino/{name}.md, opened in Obsidian" if name else "e.g. Electronics"
+            return f"→ Concepts/{name}.md, opened in Obsidian" if name else "e.g. Ohm's law"
         name = sketch_name(title)
         return f"→ Projects/{name}/{name}.md + .ino" if name else "e.g. Blink LED"
 
@@ -815,11 +818,12 @@ class Projects(Pane):
         if not name:
             self.form["error"] = "give it a name"
             return
-        path = os.path.join(ROOT, name + ".md")
+        path = os.path.join(CONCEPTS, name + ".md")
         if os.path.exists(path):
-            self.form["error"] = f"{name}.md already exists"
+            self.form["error"] = f"Concepts/{name}.md already exists"
             return
         try:
+            os.makedirs(CONCEPTS, exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
                 f.write(f"# {name}\n\n")
         except OSError as e:
@@ -859,7 +863,7 @@ class Projects(Pane):
                 where = PROJECTS
             else:
                 self.put(top + 1, 1, clip("No notes yet · a makes one", w - 2), "dim")
-                where = ROOT
+                where = CONCEPTS
             self.put(top + 2, 1, clip(where.replace(os.path.expanduser("~"), "~"), w - 2), "dim")
         else:
             # The list gets up to half the room; the selected note fills the rest.

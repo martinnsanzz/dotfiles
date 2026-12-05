@@ -74,7 +74,7 @@ The files in the vault are the only shared "database". Obsidian and the two pane
 ### Opening the arduino tab (`Option+a`)
 1. tmux sees `Option+a` and runs `bin/arduino-tab` (the `bind -n M-a` line in `tmux/tmux.conf`).
 2. The script asks tmux for a tab called `arduino`. If one exists, it switches to it and stops.
-3. Otherwise it runs `arduino dir`. That finds the vault, creates `Arduino/`, `Projects/` and `Resources.md` if they're missing (`setup()`), and prints the folder.
+3. Otherwise it runs `arduino dir`. That finds the vault, creates `Arduino/`, `Projects/`, `Concepts/` and `Resources.md` if they're missing (`setup()`), and prints the folder.
 4. It creates the tab and splits it into three panes, all starting in that folder.
 5. It types `arduino projects` and `arduino resources` into the top panes (`tmux send-keys`). Typing the commands, rather than making them the pane's program, means quitting with `q` leaves a shell instead of closing the pane.
 
@@ -86,9 +86,9 @@ The files in the vault are the only shared "database". Obsidian and the two pane
 
 ### Writing a general note (`Tab`, then `a`)
 1. `Tab` calls `Projects.switch()`, which remembers where you were in Projects (`self.places`), changes `self.view` to `"notes"` and swaps the key box (`VIEW_KEYS`).
-2. The list now comes from `scan_notes()`: the `.md` files directly in `Arduino/`, newest first. `Resources.md` is included so it can be opened in Obsidian from here, but `x` on it only shows a message, because deleting it would empty the resources pane. Each is a `Note`, which has the same `name`, `mtime` and `preview()` as a `Project`, so the drawing code doesn't need to know which one it's showing.
+2. The list now comes from `scan_notes()`: the `.md` files in `Arduino/Concepts/` (the `CONCEPTS` constant), newest first. Keeping them in their own folder stops them mixing with `Resources.md` and `Projects/` in Obsidian's sidebar. `Resources.md` is added to the list so it can be opened in Obsidian from here, but `x` on it only shows a message, because deleting it would empty the resources pane. Each is a `Note`, which has the same `name`, `mtime` and `preview()` as a `Project`, so the drawing code doesn't need to know which one it's showing.
 3. `a` opens the form; `note_name()` drops the characters Obsidian refuses in a note's name.
-4. `Projects.save_note()` writes `# <name>` into the new file and opens it in Obsidian, because a new note is meant for writing right away.
+4. `Projects.save_note()` writes `# <name>` into `Concepts/<name>.md` and opens it in Obsidian, because a new note is meant for writing right away.
 
 ### Deleting a note or project (`x`)
 1. `x` sets `self.confirm` to the selected note or project; the status line asks "move … to the Trash? y/n" (`Projects.confirm_text()`, which says "notes and code" for a project so you know the whole folder goes).
@@ -168,7 +168,7 @@ The files in the vault are the only shared "database". Obsidian and the two pane
 | `tmux/tmux.conf` | Binds `Option+a` and `Option+o`. |
 | `tmux/keys.txt` | The `Option+?` cheat sheet, including the arduino and notes keys. |
 | `install.sh` | Installs the Arduino IDE and Obsidian if missing, and links `bin/*` into `~/.local/bin`. |
-| `~/Documents/Martin Vault/Arduino/` | Your data: `Resources.md`, `Projects/<name>/<name>.md` and `.ino`. Not in this repo. |
+| `~/Documents/Martin Vault/Arduino/` | Your data: `Resources.md`, `Concepts/<name>.md`, `Projects/<name>/<name>.md` and `.ino`. Not in this repo. |
 | `~/Documents/Martin Vault/Personal-Project/` | Your writing: `Inbox/` and one folder per project. Not in this repo. |
 
 ## 7. Glossary
